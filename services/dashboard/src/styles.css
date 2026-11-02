@@ -1,0 +1,36 @@
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+}
+
+.app-shell {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 32px 24px 64px;
+}
+
+.login-form {
+  max-width: 360px;
+}
+
+.error-text {
+  color: #b42318;
+}
+
+.login-form label {
+  font-weight: 500;
+}
+
+.login-form input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  font: inherit;
+}

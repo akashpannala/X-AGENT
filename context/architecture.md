@@ -170,12 +170,14 @@ Machines are not fixed; Compose services should be movable to one server later. 
 | Agent LLMs | Local small models through a swappable backend. |
 | API | FastAPI. |
 | Database | PostgreSQL + pgvector; Neon development option, local container for demo. |
+| Database access | SQLAlchemy 2 with Alembic migrations. |
 | Embeddings | Small CPU model such as all-MiniLM-L6-v2, 384 dimensions. |
-| Dashboard | React + Vite static build. |
+| Dashboard | React 19 + Vite + TypeScript static build with Astryx 0.7.23 (neutral placeholder theme). |
+| Python base | 3.12. |
 | Log files | Parquet or JSONL partitioned by run ID. |
 | Orchestration | Docker Compose. |
 
-Do not infer an ORM, migration tool, frontend language, styling system, local inference runtime, or exact enforcement deployment method. Those remain open until approved.
+SQLAlchemy 2 and Alembic are confirmed for database access and migrations. React 19 with TypeScript and the Astryx design system are confirmed for the dashboard, with the neutral theme as a placeholder; the final visual design is still open. Do not infer the local inference runtime or the exact enforcement deployment method. Those remain open until approved.
 
 ### 5.3 Limits
 

@@ -2,7 +2,7 @@
 
 CyberGuardian is a self-hosted hybrid cybersecurity platform that connects **shift-left code auditing** with **runtime attack detection and AI-assisted, report-only incident investigation**. A shared context-memory layer carries application knowledge from development into runtime investigations.
 
-> **Project status:** Starting from scratch. The implementation has not been verified yet. Do not interpret the architecture or roadmap as evidence that components are already built.
+> **Project status:** S0 Foundations is implemented and verified. The skeleton starts with `docker compose up`, and the dashboard displays a test alert posted through the API. Later sprints are not built yet. Do not interpret the architecture or roadmap as evidence that later components already exist.
 
 ## Architecture
 
@@ -28,7 +28,7 @@ For the full component responsibilities, data flows, schemas, feature constructi
 
 ## Repository structure
 
-The repository starts from scratch. The implementation directories and service layout must be established only after the initial repository audit and the S0 foundation plan; do not assume that placeholder folders or services already exist.
+S0 established the services layout. The implementation will grow inside these boundaries without duplicating services.
 
 ```text
 CyberGuardian/
@@ -41,11 +41,17 @@ CyberGuardian/
 │   ├── code-standards.md
 │   ├── ai-workflow-rules.md
 │   └── progress-tracker.md
-├── <implementation directories to be agreed after repository audit>
-└── <owner-managed folder for PDFs, PPT/PPTX, reports, and presentation material>
+├── services/
+│   ├── api/
+│   ├── dashboard/
+│   └── agents/
+├── deploy/
+├── tests/
+├── assets/
+└── References/        owner-managed reference material
 ```
 
-The presentation/reference folder is owner-managed. It is not part of the application, build, test, or implementation workflow. Do not reorganise or modify it unless explicitly asked.
+The `References/` folder holds owner-managed PDFs, PPT/PPTX, reports, and presentation material. It is not part of the application, build, test, or implementation workflow. Do not reorganise or modify it unless explicitly asked.
 
 ## Documentation guide
 
@@ -71,7 +77,7 @@ Yes, use a specification flow. It is especially important because this project h
 For each feature or work unit:
 
 1. **Read context:** Follow `AGENTS.md`; inspect the relevant requirements, architecture, UI, standards, roadmap, and progress sections.
-2. **Audit before changing:** Inspect the actual repository, existing files, manifests, tests, and service boundaries. Since the project is starting from scratch, verify that state rather than assuming it.
+2. **Audit before changing:** Inspect the actual repository, existing files, manifests, tests, and service boundaries. S0 left a working skeleton, so verify its state rather than assuming it.
 3. **Scope:** State the problem, in-scope/out-of-scope work, dependencies, and observable acceptance criteria.
 4. **Specify and clarify:** Describe the proposed design, affected components/data/API contracts, failure cases, security implications, and tests. Ask the owner about any decision not answered by the context. Do not silently choose technologies or behaviour that the documents leave open.
 5. **Approve, then implement:** Wait for owner approval when a material architecture, security, product, or unresolved technology decision is required. Implement one small feature unit at a time.
@@ -82,15 +88,16 @@ A short feature plan can live in the task/PR discussion or a temporary implement
 
 ## Getting started
 
-The project is starting from scratch, so the first engineering activity is a **repository audit and S0 foundation plan**, not immediate feature scaffolding.
+S0 Foundations is implemented and verified. The next engineering activity is **S1, Code Data and Baselines**.
 
-1. Open the repository in OpenCode and confirm it loads the root [`AGENTS.md`](AGENTS.md).
-2. Read the six `context/` documents and inspect the actual repository tree (including manifests, lockfiles, tests, environment examples, and Docker configuration, if present).
-3. Compare verified repository state with the S0 requirements and exit checks in [`context/ai-workflow-rules.md`](context/ai-workflow-rules.md).
-4. List missing foundations, blockers, and unresolved owner decisions. Ask questions before making decisions the specification leaves open.
-5. Propose the S0 implementation plan with acceptance criteria; begin implementation only after the plan and any material decisions are agreed.
+To run the S0 skeleton locally:
 
-Do not copy generic installation commands into this README until the actual stack, manifests, and run commands have been established and tested.
+1. Copy `deploy/.env.example` to `deploy/.env` and set local values. Never commit `deploy/.env`.
+2. Run `docker compose -f deploy/docker-compose.yml up -d --build`.
+3. The API answers at `http://127.0.0.1:18000/health`, and the dashboard is at `http://127.0.0.1:5173`.
+4. Sign in with the admin password from `deploy/.env`, then post a test alert through the API with the service token.
+
+For development without Docker, install `services/api` and `services/agents` with their `dev` extras and run `pytest` in each, and run `npm install` then `npm run build` in `services/dashboard`. Read [`context/ai-workflow-rules.md`](context/ai-workflow-rules.md) before starting S1.
 
 ## Technology overview
 
@@ -102,7 +109,7 @@ The documented target stack includes:
 - **Agent workflow:** LangGraph with Triage, Investigator, Suggest, and Reporter stages, using a local small-LLM backend behind a swappable interface.
 - **Operations:** Docker Compose and an isolated lab network.
 
-The project documents intentionally leave some choices open, including frontend language, UI styling/component library, ORM/migration tooling, local LLM inference runtime/model, and exact enforcement implementation. Confirm these with the owner before selecting them.
+The owner has confirmed the dashboard stack (React 19, Vite, TypeScript, and the Astryx design system with the neutral placeholder theme) and the database access layer (SQLAlchemy 2 with Alembic) on Python 3.12. Still open: the final visual theme, the local LLM inference runtime and model, and the exact enforcement implementation. Confirm these with the owner before selecting them.
 
 ## Scope and research
 

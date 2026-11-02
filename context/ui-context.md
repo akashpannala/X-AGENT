@@ -2,9 +2,15 @@
 
 ## 1. Status and Product Surface
 
-The dashboard framework and operator capabilities are specified. A complete visual design system is **not** specified. Do not invent a theme, palette, typography, component library, styling framework, icon set, or responsive layout and present it as an approved decision. Confirm those choices with the project owner before committing to the final visual system.
+The dashboard framework and operator capabilities are specified. The component library and language are confirmed by the owner; the final visual design is **not** fully specified. Do not invent a palette, typography, icon set, or responsive layout and present it as an approved decision.
 
-- **Frontend:** React + Vite static build.
+Confirmed decisions:
+
+- **Component library:** Astryx (Meta design system, MIT, currently in beta), pinned at 0.7.23 and built on React 19 and StyleX.
+- **Frontend language:** TypeScript.
+- **Placeholder theme:** the Astryx neutral theme. The final visual theme, palette, typography, icon set, radius, spacing, and responsive targets remain open.
+
+- **Frontend:** React 19 + Vite + TypeScript static build.
 - **Authentication:** one administrator login; no registration, OAuth, or multi-user administration.
 - **Network exposure:** localhost or isolated lab network only.
 - **Backend:** FastAPI.
@@ -58,7 +64,7 @@ Exact copy, visual treatment, and component interactions for these states remain
 
 ## 6. Theme, Colour Tokens, and Visual Language
 
-**Decision pending.** The supplied specifications do not approve dark mode, light mode, a colour palette, or a visual reference. Do not assume a dark SOC console or any other direction.
+**Decision pending.** The Astryx neutral theme is the S0 placeholder. The final visual theme, dark or light direction, colour palette, and visual reference are not approved. Do not assume a dark SOC console or any other direction.
 
 Semantic CSS roles are listed below as proposed token names only. Their values are not approved and must remain unset/TBD until the owner confirms a visual system.
 
@@ -87,10 +93,10 @@ All choices remain **TBD**:
 | Border-radius scale | Not specified. |
 | Spacing/density scale | Not specified. |
 | Shadows/elevation | Not specified. |
-| Component library | Not specified; do not assume shadcn/ui, Material UI, or another library. |
-| Styling system | Not specified; do not assume Tailwind or another framework. |
-| Icon library | Not specified. |
-| Frontend language | React is specified; JavaScript versus TypeScript is not. |
+| Component library | Astryx 0.7.23 is confirmed. Do not add another component library without approval. |
+| Styling system | Astryx ships prebuilt CSS; the placeholder uses plain CSS for layout. Any additional styling framework needs approval. |
+| Icon library | Astryx theme icons; a separate icon set is not specified. |
+| Frontend language | React 19 with TypeScript is confirmed. |
 | Responsive targets | Desktop/tablet/mobile support is not specified. |
 
 Do not add dependencies or generate a visual component system until the relevant choices are approved. Existing repository conventions should be inspected before proposing replacements.

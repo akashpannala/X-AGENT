@@ -93,4 +93,8 @@ Never say a build, test, experiment, sprint, or demo passed unless it was actual
 
 ## 9. Initial Start of Work
 
-The progress tracker currently says the active repository has not yet been inspected. Start by auditing the repository tree, manifests, lockfiles, tests, Docker Compose configuration, environment/configuration files, and existing service code. Compare verified findings against S0 in `context/ai-workflow-rules.md`. Implement only missing S0 work; reuse what already works. If the active source repository is not available, ask the owner to provide/open it before claiming implementation readiness.
+S0 Foundations is implemented and verified in this repository. The progress tracker records the exact commands and observed outcomes. Before starting a new sprint, read `context/progress-tracker.md`, confirm the current sprint, and continue only with the next uncompleted exit check. Do not recreate components that already exist. If the active source repository is not the one open here, ask the owner to provide/open it before claiming implementation readiness.
+
+## Context files
+
+- [services/dashboard/AGENTS.md](services/dashboard/AGENTS.md) (Astryx, React 19, and TypeScript conventions for the dashboard)

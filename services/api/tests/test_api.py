@@ -1,0 +1,102 @@
+import pytest
+from fastapi.testclient import TestClient
+
+from app.db import get_session
+from app.main import app
+
+SERVICE_HEADERS = {"X-Service-Token": "test-service-token"}
+
+
+class FakeSession:
+    def __init__(self) -> None:
+        self.statements: list[object] = []
+        self.committed = False
+
+    def execute(self, statement: object) -> None:
+        self.statements.append(statement)
+
+    def commit(self) -> None:
+        self.committed = True
+
+
+@pytest.fixture
+def fake_session() -> FakeSession:
+    return FakeSession()
+
+
+@pytest.fixture
+def client(fake_session: FakeSession):
+    def override_session():
+        yield fake_session
+
+    app.dependency_overrides[get_session] = override_session
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
+
+
+def login(client: TestClient) -> str:
+    response = client.post("/login", json={"password": "test-admin-password"})
+    assert response.status_code == 200
+    return response.json()["token"]
+
+
+def test_health(client: TestClient) -> None:
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+def test_login_success(client: TestClient) -> None:
+    response = client.post("/login", json={"password": "test-admin-password"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["token_type"] == "bearer"
+    assert body["token"]
+
+
+def test_login_failure(client: TestClient) -> None:
+    response = client.post("/login", json={"password": "wrong-password"})
+    assert response.status_code == 401
+
+
+def test_me_requires_admin(client: TestClient) -> None:
+    assert client.get("/me").status_code == 401
+    token = login(client)
+    response = client.get("/me", headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 200
+    assert response.json() == {"subject": "admin"}
+
+
+def test_create_alert_requires_service_token(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    payload = {
+        "src_ip": "10.0.0.7",
+        "predicted_class": "brute_force",
+        "confidence": 0.97,
+    }
+    assert client.post("/alerts", json=payload).status_code == 401
+    assert fake_session.statements == []
+
+
+def test_create_alert_stores_through_session(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    payload = {
+        "src_ip": "10.0.0.7",
+        "predicted_class": "brute_force",
+        "confidence": 0.97,
+        "auto_banned": True,
+    }
+    response = client.post("/alerts", json=payload, headers=SERVICE_HEADERS)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "alert_posted"
+    assert body["alert_id"]
+    assert fake_session.committed is True
+    assert len(fake_session.statements) == 1
+
+
+def test_list_alerts_requires_admin(client: TestClient) -> None:
+    assert client.get("/alerts").status_code == 401
