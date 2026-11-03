@@ -1,0 +1,51 @@
+{
+  "input": "processed/training/combined_training.jsonl",
+  "seed": 42,
+  "ratios": {
+    "train": 0.8,
+    "validation": 0.1,
+    "test": 0.1
+  },
+  "grouping": "SHA-256 of Python code in user prompt; groups shared across tasks and sources",
+  "metadata_in_sft_files": false,
+  "code_hash_overlap_between_splits": false,
+  "unique_code_groups": 1419,
+  "splits": {
+    "train": {
+      "records": 1288,
+      "unique_code_groups": 1135,
+      "tasks": {
+        "security_detection": 1136,
+        "security_code_fix": 152
+      },
+      "source_estimate": {
+        "OWASP-Benchmark-Python": 984,
+        "PyResBugs": 304
+      }
+    },
+    "validation": {
+      "records": 159,
+      "unique_code_groups": 141,
+      "tasks": {
+        "security_detection": 141,
+        "security_code_fix": 18
+      },
+      "source_estimate": {
+        "OWASP-Benchmark-Python": 123,
+        "PyResBugs": 36
+      }
+    },
+    "test": {
+      "records": 163,
+      "unique_code_groups": 143,
+      "tasks": {
+        "security_detection": 143,
+        "security_code_fix": 20
+      },
+      "source_estimate": {
+        "OWASP-Benchmark-Python": 123,
+        "PyResBugs": 40
+      }
+    }
+  }
+}

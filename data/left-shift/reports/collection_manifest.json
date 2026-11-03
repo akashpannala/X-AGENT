@@ -1,0 +1,101 @@
+{
+  "created_utc": "2026-12-12T08:24:34.031751+00:00",
+  "root": "/home/zoro/X-AGENT/data/left-shift",
+  "sources": {
+    "owasp_benchmark_python": {
+      "status": "already_present",
+      "path": "data/left-shift/raw/owasp-benchmark-python",
+      "url": "https://github.com/OWASP-Benchmark/BenchmarkPython.git"
+    },
+    "python_cvefixes_csv": {
+      "status": "already_present",
+      "path": "data/left-shift/raw/python-cvefixes-derived/cvefixes_718_python.csv.zip",
+      "bytes": 4976526,
+      "url": "https://github.com/lelistic/python-vulnerability-dataset/raw/refs/heads/main/cvefixes_718_python.csv.zip"
+    },
+    "python_cvefixes_json": {
+      "status": "already_present",
+      "path": "data/left-shift/raw/python-cvefixes-derived/cvefixes_718_python.json.zip",
+      "bytes": 5049750,
+      "url": "https://github.com/lelistic/python-vulnerability-dataset/raw/refs/heads/main/cvefixes_718_python.json.zip"
+    },
+    "bugsinpy": {
+      "status": "already_present",
+      "path": "data/left-shift/raw/bugsinpy",
+      "url": "https://github.com/soarsmu/BugsInPy.git"
+    },
+    "pyresbugs": {
+      "status": "already_present",
+      "path": "data/left-shift/raw/pyresbugs",
+      "url": "https://github.com/dessertlab/PyResBugs.git"
+    },
+    "psf_advisory_database": {
+      "status": "already_present",
+      "path": "data/left-shift/raw/psf-advisory-database",
+      "url": "https://github.com/psf/advisory-database.git"
+    },
+    "osv_pypi": {
+      "status": "already_present",
+      "path": "data/left-shift/raw/osv-pypi-all.zip",
+      "bytes": 38683751,
+      "url": "https://osv-vulnerabilities.storage.googleapis.com/PyPI/all.zip"
+    }
+  },
+  "tools": {
+    "codeql_python_queries": {
+      "status": "downloaded",
+      "path": "data/left-shift/tools/codeql-python-queries",
+      "url": "https://github.com/github/codeql.git"
+    },
+    "semgrep_python_rules": {
+      "status": "already_present",
+      "path": "data/left-shift/tools/semgrep/rules",
+      "url": "https://github.com/semgrep/semgrep-rules.git"
+    },
+    "bandit": {
+      "status": "installed",
+      "version": "1.9.4",
+      "environment": "data/left-shift/.venv-tools",
+      "verified": true,
+      "command_output": "bandit 1.9.4"
+    },
+    "pylint": {
+      "status": "installed",
+      "version": "4.2.0",
+      "environment": "data/left-shift/.venv-tools",
+      "verified": true,
+      "command_output": "pylint 4.2.0"
+    },
+    "ruff": {
+      "status": "installed",
+      "version": "0.17.7",
+      "environment": "data/left-shift/.venv-tools",
+      "verified": true,
+      "command_output": "ruff 0.17.7"
+    },
+    "mypy": {
+      "status": "installed",
+      "version": "2.4.1",
+      "environment": "data/left-shift/.venv-tools",
+      "verified": true,
+      "command_output": "mypy 2.4.1 (compiled: yes)"
+    },
+    "semgrep": {
+      "status": "installed",
+      "version": "1.189.0",
+      "environment": "data/left-shift/.venv-tools",
+      "verified": true,
+      "command_output": "1.189.0"
+    },
+    "codeql": {
+      "status": "query_sources_collected",
+      "note": "CodeQL query files are in tools/codeql-python-queries. CodeQL CLI must be installed separately if you want to run queries."
+    }
+  },
+  "notes": [
+    "Raw collection only; no downloaded project code is executed.",
+    "Tool installation does not mean its findings are ground truth.",
+    "CodeQL CLI is not installed by this script; only query sources are collected.",
+    "OSV data is downloaded as an archive and is not expanded automatically."
+  ]
+}

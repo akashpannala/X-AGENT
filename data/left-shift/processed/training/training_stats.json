@@ -1,0 +1,36 @@
+{
+  "dataset": "CyberGuardian left-shift instruction-tuning v1",
+  "format": "chat messages JSONL with per-record metadata",
+  "created_by": "build_training_dataset.py",
+  "inputs": {
+    "owasp": "processed/normalized/owasp_labels_index.jsonl + raw/owasp-benchmark-python/",
+    "pyresbugs": "processed/normalized/pyresbugs_provisional_training_candidates.jsonl"
+  },
+  "outputs": {
+    "security_detection.jsonl": 1420,
+    "security_fixing.jsonl": 190,
+    "combined_training.jsonl": 1610
+  },
+  "policy": {
+    "unknown_security_labels_excluded": true,
+    "unknown_labels_not_treated_as_negative": true,
+    "owasp_html_templates_not_included_in_prompt": true,
+    "pyresbugs_mapping": {
+      "input": "code_before / Faulty Code",
+      "target": "code_after / Fault Free Code"
+    },
+    "no_raw_or_normalized_input_files_modified": true
+  },
+  "license_warnings": [
+    "OWASP Benchmark Python is GPL-3.0; review obligations before redistribution.",
+    "PyResBugs repository is MIT, but embedded third-party project code may have separate terms."
+  ],
+  "counts": {
+    "owasp_included": 1230,
+    "owasp_positive": 452,
+    "owasp_negative": 778,
+    "pyresbugs_detection_included": 190,
+    "pyresbugs_fixing_included": 190,
+    "pyresbugs_excluded_not_confirmed_security_positive": 4746
+  }
+}
