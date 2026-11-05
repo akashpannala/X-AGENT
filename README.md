@@ -2,7 +2,7 @@
 
 CyberGuardian is a self-hosted hybrid cybersecurity platform that connects **shift-left code auditing** with **runtime attack detection and AI-assisted, report-only incident investigation**. A shared context-memory layer carries application knowledge from development into runtime investigations.
 
-> **Project status:** S0 Foundations is implemented and verified. The skeleton starts with `docker compose up`, and the dashboard displays a test alert posted through the API. Later sprints are not built yet. Do not interpret the architecture or roadmap as evidence that later components already exist.
+> **Project status:** S0 Foundations is implemented and verified, and the S1 code data plus a LoRA SFT baseline are trained and evaluated on the held-out test split (accuracy 0.7343, precision 0.9565, recall 0.3729, F1 0.5366). S2 soft-prompt tuning is next. The runtime detector, agents, and the dashboard beyond the S0 skeleton are not built yet. Do not interpret the architecture or roadmap as evidence that later components already exist.
 
 ## Architecture
 
@@ -88,7 +88,7 @@ A short feature plan can live in the task/PR discussion or a temporary implement
 
 ## Getting started
 
-S0 Foundations is implemented and verified. The next engineering activity is **S1, Code Data and Baselines**.
+S0 Foundations and the S1 code-data pipeline are implemented and verified. The S1 LoRA SFT baseline is trained and evaluated; the next engineering activity is **S2, soft-prompt tuning**.
 
 To run the S0 skeleton locally:
 
@@ -118,3 +118,5 @@ CyberGuardian is both a software prototype and a research project. The project r
 ## Project progress
 
 Use [`context/progress-tracker.md`](context/progress-tracker.md) as the record of verified implementation progress. Do not infer that a component exists because it appears in the architecture diagram or documentation. Update the tracker after meaningful implementation work and record the exact verification performed.
+
+As recorded in the tracker, S0 is complete and the S1 data pipeline, instruction dataset, grouped train/validation/test split, and LoRA SFT baseline are done and evaluated. The formal Semgrep and zero-shot baselines and the S2 soft-prompt tuning remain outstanding.

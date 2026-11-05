@@ -4,14 +4,14 @@ Update this file after every meaningful implementation or specification change. 
 
 ## Current Phase
 
-- **S0 (Foundations) is implemented and its exit check is observed.** The repository now has a working skeleton for later sprints.
-- The S0 exit check passed in this session: `docker compose up` started the database, API, and dashboard, and a test alert posted through the API rendered in the dashboard.
-- S1 (Code Data and Baselines) has not started.
+- **S0 (Foundations) is implemented and its exit check is observed.** The repository has a working skeleton for later sprints.
+- **S1 (Code Data and Baselines) data, training, and a first evaluation are complete.** Code data was collected, preprocessed, normalized, audited, split, and used to train and evaluate a LoRA SFT baseline with Unsloth on Qwen2.5-Coder-1.5B.
+- Owner decision: the LoRA SFT adapter is the S1 baseline; S2 will add soft-prompt tuning on top. The S1 Semgrep and zero-shot baselines are not run yet.
+- The training notebook is owner-held outside the repository at `/home/zoro/References/data/left-shift/training.ipynb`; its evaluation outputs are the source of the S1 numbers recorded below.
 
 ## Current Goal
 
-- Confirm the S0 result with the owner, then begin S1: obtain and clean the CVEfixes Python subset and run the Semgrep and zero-shot baselines.
-- Do not claim S1 work until the S0 result is accepted.
+- Accept the S1 baseline with the owner, then start S2: soft-prompt tuning (10, 20, and 50 virtual tokens) on top of the Qwen2.5-Coder-1.5B baseline with a validation-calibrated threshold.
 
 ## Completed
 
@@ -25,17 +25,26 @@ Update this file after every meaningful implementation or specification change. 
   - Astryx React 19 TypeScript dashboard with the neutral placeholder theme, admin sign in, and an alerts list.
 - Consolidated the requirements from the earlier root level documents into the six `context/` files.
 - Added `README.md`, `AGENTS.md`, and the six context documents.
+- S1 code data and baseline, completed before this commit:
+  - Data collected from OWASP Benchmark Python, CVEfixes-718 Python, OSV PyPI, PyResBugs, BugsInPy, and the PSF advisory database.
+  - Preprocessing and normalization produced normalized candidate JSONL and a deduplicated code-pair candidate set.
+  - Dataset governance and provenance audit recorded, covering license and attribution.
+  - Instruction dataset v1: 1,610 records (1,420 detection plus 190 fixing).
+  - Grouped 80/10/10 split by SHA-256 of the Python code, seed 42: train 1,288 / validation 159 / test 163, with no code-hash overlap between splits.
+  - LoRA SFT trained on `unsloth/Qwen2.5-Coder-1.5B-Instruct` (4-bit) with Unsloth 2026.12.8, Transformers 5.18.0, TRL 1.19.0, and PEFT 0.21.2 on a Tesla T4. LoRA r=16, alpha=32, dropout=0.05, seven target modules, 18,464,768 trainable parameters (1.18%). Three epochs, 243 steps, effective batch 16, lr 2e-4 cosine, seed 3407, fp16; train loss 0.0947; validation loss per epoch 0.0455 / 0.0429 / 0.0445.
+  - Held-out test evaluation over 143 detection records: accuracy 0.7343, precision 0.9565, recall 0.3729, F1 0.5366; confusion matrix TP 22 / TN 83 / FP 1 / FN 37; all 143 outputs were valid JSON.
+  - Detection label balance: train 515 vulnerable / 621 safe, validation 68 / 73, test 59 / 84. The fixing task is train 152 / validation 18 / test 20.
+  - Adapter exported to `models/cyberguardian-lora-adapter-v1.zip`.
 
 ## In Progress
 
-- None. S0 is complete and S1 has not started.
+- S1 baseline is trained and evaluated. Two S1 items remain open: the formal Semgrep and zero-shot Qwen baseline comparison is not run, and the baseline has low recall (0.37) with a strong negative bias that must be diagnosed before it is extended in S2.
 
 ## Next Up
 
-1. Obtain the CVEfixes dataset and select the Python subset.
-2. Deduplicate near identical functions and split train, validation, and test by repository.
-3. Build the metric harness and run Semgrep and zero-shot Qwen2.5-Coder baselines.
-4. Record the S1 results table with split details and exact commands.
+1. Start S2: soft-prompt tuning on top of the Qwen2.5-Coder-1.5B baseline.
+2. Diagnose the low-recall and negative-bias behaviour; the templated "benchmark labels this example" evidence text may be a shortcut.
+3. Optionally add Semgrep and zero-shot Qwen baselines for a formal S1 comparison table.
 
 ## Open Questions
 
@@ -65,6 +74,7 @@ Only decisions explicitly supported by the consolidated project specification or
 
 - The system has three major parts: Shift left and GitHub, Platform, and Runtime and agentic SOC.
 - Shift left uses a private GitHub repository, a self hosted Docker runner, Qwen2.5-Coder 1.5B with soft prompt tuning, and a validation calibrated threshold gate.
+- Owner decision (S1): the trained LoRA SFT adapter on Qwen2.5-Coder-1.5B is the S1 baseline; S2 soft-prompt tuning builds on top; the Semgrep and zero-shot baselines are deferred.
 - Findings remain in GitHub. Merged snapshots include open findings for that commit and are sent to the API with a journal entry.
 - Platform uses FastAPI, PostgreSQL plus pgvector, and a React plus Vite static dashboard.
 - The dashboard uses React 19, Vite, and TypeScript, with the Astryx design system pinned at 0.7.23 and the neutral theme as a placeholder.
@@ -99,8 +109,16 @@ S0 verification commands and observed outcomes:
 - `POST /alerts` with the service token and `GET /alerts` with the admin token returned the test alert `s0-test-alert`. The dashboard proxy at `/api/alerts` returned the same alert.
 - Headless Chrome loaded the dashboard, signed in, and confirmed the alert and source IP rendered with no console errors.
 
+S1 verification (owner-held training notebook, `/home/zoro/References/data/left-shift/training.ipynb`):
+
+- Environment: Unsloth 2026.12.8, Transformers 5.18.0, TRL 1.19.0, PEFT 0.21.2, Tesla T4 (two GPUs visible, one used).
+- Dataset loaded from the owner Kaggle input `cyberguardian-training-v1/processed/training/splits`: train 1,288, validation 159, test 163.
+- Training: 3 epochs, 243 steps, effective batch 16, about 1,165 s; train loss 0.0947; response-only masking verified.
+- Held-out evaluation over the 143 detection test records: accuracy 0.7343, precision 0.9565, recall 0.3729, F1 0.5366; TP 22 / TN 83 / FP 1 / FN 37; valid JSON 143/143.
+- The adapter was exported to `models/cyberguardian-lora-adapter-v1.zip`.
+
 Notes:
 
 - The context pack lives at repository root as `AGENTS.md`, `README.md`, and `context/` with the six context files.
-- `References/` is the owner managed reference folder and `assets/` holds repository images. Both stay outside the implementation workflow.
+- `References/` and `data/` are owner-held and no longer tracked in the repository; `assets/` holds repository images and stays outside the implementation workflow.
 - `deploy/.env` is local and gitignored. Only `deploy/.env.example` is committed.
