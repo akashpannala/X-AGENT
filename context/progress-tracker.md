@@ -6,7 +6,7 @@ Update this file after every meaningful implementation or specification change. 
 
 - **S0 (Foundations) is implemented and its exit check is observed.** The repository has a working skeleton for later sprints.
 - **S1 (Code Data and Baselines) data, training, and a first evaluation are complete.** Code data was collected, preprocessed, normalized, audited, split, and used to train and evaluate a LoRA SFT baseline with Unsloth on Qwen2.5-Coder-1.5B.
-- Owner decision: the LoRA SFT adapter is the S1 baseline; S2 will add soft-prompt tuning on top. The S1 Semgrep and zero-shot baselines are not run yet.
+- Owner decision: the LoRA SFT adapter is the S1 baseline; S2 will add soft-prompt tuning on top. The S1 Semgrep baseline is now run and recorded; the zero-shot Qwen baseline still needs a GPU run.
 - The training notebook is owner-held outside the repository at `/home/zoro/References/data/left-shift/training.ipynb`; its evaluation outputs are the source of the S1 numbers recorded below.
 
 ## Current Goal
@@ -35,16 +35,17 @@ Update this file after every meaningful implementation or specification change. 
   - Held-out test evaluation over 143 detection records: accuracy 0.7343, precision 0.9565, recall 0.3729, F1 0.5366; confusion matrix TP 22 / TN 83 / FP 1 / FN 37; all 143 outputs were valid JSON.
   - Detection label balance: train 515 vulnerable / 621 safe, validation 68 / 73, test 59 / 84. The fixing task is train 152 / validation 18 / test 20.
   - Adapter exported to `models/cyberguardian-lora-adapter-v1.zip`.
+  - S1 baseline results table recorded in `experiments/s1/RESULTS.md` with split details, using the harness `experiments/s1/s1_eval.py`. Semgrep 1.189.0 over the 143 detection test records: accuracy 0.4895, precision 0.3333, recall 0.2373, F1 0.2772, false-positive rate 0.3333; TP 14 / TN 56 / FP 28 / FN 45.
 
 ## In Progress
 
-- S1 baseline is trained and evaluated. Two S1 items remain open: the formal Semgrep and zero-shot Qwen baseline comparison is not run, and the baseline has low recall (0.37) with a strong negative bias that must be diagnosed before it is extended in S2.
+- S1 baseline results table is recorded. Remaining S1 items: the zero-shot Qwen row needs a GPU run (`experiments/s1/run_zero_shot_qwen.py`), and the LoRA baseline's low recall (0.37) and negative bias should be diagnosed before S2.
 
 ## Next Up
 
-1. Start S2: soft-prompt tuning on top of the Qwen2.5-Coder-1.5B baseline.
+1. Run the zero-shot Qwen baseline on a GPU to fill the remaining results-table row.
 2. Diagnose the low-recall and negative-bias behaviour; the templated "benchmark labels this example" evidence text may be a shortcut.
-3. Optionally add Semgrep and zero-shot Qwen baselines for a formal S1 comparison table.
+3. Start S2: soft-prompt tuning on top of the Qwen2.5-Coder-1.5B baseline.
 
 ## Open Questions
 
@@ -116,6 +117,7 @@ S1 verification (owner-held training notebook, `/home/zoro/References/data/left-
 - Training: 3 epochs, 243 steps, effective batch 16, about 1,165 s; train loss 0.0947; response-only masking verified.
 - Held-out evaluation over the 143 detection test records: accuracy 0.7343, precision 0.9565, recall 0.3729, F1 0.5366; TP 22 / TN 83 / FP 1 / FN 37; valid JSON 143/143.
 - The adapter was exported to `models/cyberguardian-lora-adapter-v1.zip`.
+- Semgrep baseline command: `python experiments/s1/s1_eval.py semgrep` using the `lang/security` and `flask/security` rule sets. Observed: accuracy 0.4895, precision 0.3333, recall 0.2373, F1 0.2772, false-positive rate 0.3333; TP 14 / TN 56 / FP 28 / FN 45. Recorded in `experiments/s1/results/semgrep_metrics.json` and summarized in `experiments/s1/RESULTS.md`.
 
 Notes:
 

@@ -119,4 +119,4 @@ CyberGuardian is both a software prototype and a research project. The project r
 
 Use [`context/progress-tracker.md`](context/progress-tracker.md) as the record of verified implementation progress. Do not infer that a component exists because it appears in the architecture diagram or documentation. Update the tracker after meaningful implementation work and record the exact verification performed.
 
-As recorded in the tracker, S0 is complete and the S1 data pipeline, instruction dataset, grouped train/validation/test split, and LoRA SFT baseline are done and evaluated. The formal Semgrep and zero-shot baselines and the S2 soft-prompt tuning remain outstanding.
+As recorded in the tracker, S0 is complete and the S1 data pipeline, instruction dataset, grouped train/validation/test split, and LoRA SFT baseline are done and evaluated. The S1 baseline results table (LoRA SFT plus a Semgrep baseline) is in [`experiments/s1/RESULTS.md`](experiments/s1/RESULTS.md). The zero-shot Qwen row needs a GPU run, and S2 soft-prompt tuning remains outstanding.
