@@ -1,0 +1,17 @@
+{
+  "base_model": "unsloth/Qwen2.5-Coder-1.5B-Instruct",
+  "method": "PEFT Prompt Tuning",
+  "virtual_tokens": 10,
+  "base_frozen": true,
+  "trainable_parameters": 15360,
+  "max_sequence_length": 1024,
+  "training_loss": 0.09841607608985453,
+  "global_steps": 426,
+  "validation_metrics": {
+    "eval_loss": 0.05975651741027832
+  },
+  "transformers_version": "5.20.2",
+  "peft_version": "0.21.2",
+  "torch_version": "2.11.0+cu130",
+  "gpu": "Tesla T4"
+}

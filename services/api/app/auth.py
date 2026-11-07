@@ -61,3 +61,15 @@ def require_service(
             detail="invalid service token",
         )
     return "service"
+
+
+def require_service_or_admin(
+    authorization: Annotated[str | None, Header()] = None,
+    x_service_token: Annotated[str | None, Header()] = None,
+    settings: Settings = Depends(get_settings),
+) -> str:
+    if x_service_token and hmac.compare_digest(
+        x_service_token, settings.service_token
+    ):
+        return "service"
+    return require_admin(authorization, settings)

@@ -6,12 +6,14 @@ Update this file after every meaningful implementation or specification change. 
 
 - **S0 (Foundations) is implemented and its exit check is observed.** The repository has a working skeleton for later sprints.
 - **S1 (Code Data and Baselines) data, training, and a first evaluation are complete.** Code data was collected, preprocessed, normalized, audited, split, and used to train and evaluate a LoRA SFT baseline with Unsloth on Qwen2.5-Coder-1.5B.
-- Owner decision: the LoRA SFT adapter is the S1 baseline; S2 will add soft-prompt tuning on top. The S1 Semgrep baseline is now run and recorded; the zero-shot Qwen baseline still needs a GPU run.
+- **S2 (Soft-Prompt Tuning) is trained, exported, and calibrated on validation.** A 10-token PEFT prompt adapter on the frozen Qwen2.5-Coder-1.5B base was produced on Kaggle with a validation-only frozen threshold of `0.6382153459988354`.
+- **S3 (Shift-Left Push Loop) vertical slice is implemented.** The API stores snapshots, snapshot diffs, and journal entries; the shift-left package extracts changed functions, reviews them, applies the threshold gate, and posts a merge snapshot; the dashboard shows snapshots and journal entries; GitHub Actions workflows are written. End-to-end GitHub runner behaviour is not yet observed.
+- Owner decision: the LoRA SFT adapter is the S1 baseline; S2 soft-prompt tuning builds on top. The S1 Semgrep baseline is now run and recorded; the zero-shot Qwen baseline still needs a GPU run.
 - The training notebook is owner-held outside the repository at `/home/zoro/References/data/left-shift/training.ipynb`; its evaluation outputs are the source of the S1 numbers recorded below.
 
 ## Current Goal
 
-- Accept the S1 baseline with the owner, then start S2: soft-prompt tuning (10, 20, and 50 virtual tokens) on top of the Qwen2.5-Coder-1.5B baseline with a validation-calibrated threshold.
+- Run the S3 shift-left loop end to end on the private GitHub repository with a self-hosted runner, then close exit check E2. Re-calibrate the CPU gate on validation with the deployment scorer before making any precision claim.
 
 ## Completed
 
@@ -36,16 +38,27 @@ Update this file after every meaningful implementation or specification change. 
   - Detection label balance: train 515 vulnerable / 621 safe, validation 68 / 73, test 59 / 84. The fixing task is train 152 / validation 18 / test 20.
   - Adapter exported to `models/cyberguardian-lora-adapter-v1.zip`.
   - S1 baseline results table recorded in `experiments/s1/RESULTS.md` with split details, using the harness `experiments/s1/s1_eval.py`. Semgrep 1.189.0 over the 143 detection test records: accuracy 0.4895, precision 0.3333, recall 0.2373, F1 0.2772, false-positive rate 0.3333; TP 14 / TN 56 / FP 28 / FN 45.
+- S2 soft-prompt tuning, recorded in `experiments/s2/RESULTS.md`:
+  - 10-token PEFT prompt adapter on the frozen `Qwen2.5-Coder-1.5B-Instruct` base; 15,360 trainable parameters; 426 global steps; training loss 0.0984.
+  - Validation-only calibration on 141 detection records to 90% precision produced frozen threshold `0.6382153459988354` (precision 0.900, recall 0.397, F1 0.551, FPR 0.0411); test data not used.
+  - Adapter exported to `models/cyberguardian-s2-export/` and `.zip`; base weights stay local and `models/base/` is gitignored.
+  - CPU verification at the frozen threshold scored precision 0.455, recall 0.897, F1 0.604, FPR 1.000, because the CPU scorer differs from the Kaggle scorer. This parity gap is recorded, not hidden.
+- S3 shift-left vertical slice:
+  - API: SQLAlchemy models and routes for `POST/GET /snapshots` (with diffs) and `POST/GET /journal`; journal writes accept a service token or admin session.
+  - `services/shiftleft`: AST function extractor, changed-line selection, code snapshot/diff extractor, finding schema, frozen-threshold gate, base+adapter reviewer, HTTP writer, and `review`/`snapshot` CLI.
+  - Reviewer smoke run on CPU: base plus S2 adapter loaded and scored one function in about 33 s at confidence 0.6291.
+  - `.github/workflows/cyberguardian-review.yml` and `cyberguardian-snapshot.yml` implement the PR gate, PR comment, findings artifact, and merge snapshot posting.
 
 ## In Progress
 
-- S1 baseline results table is recorded. Remaining S1 items: the zero-shot Qwen row needs a GPU run (`experiments/s1/run_zero_shot_qwen.py`), and the LoRA baseline's low recall (0.37) and negative bias should be diagnosed before S2.
+- S3 exit check E2 is not yet observed end to end on a real self-hosted GitHub runner (no runner or GitHub secrets available locally). The code paths and tests exist.
+- The zero-shot Qwen S1 row still needs a GPU run.
 
 ## Next Up
 
-1. Run the zero-shot Qwen baseline on a GPU to fill the remaining results-table row.
-2. Diagnose the low-recall and negative-bias behaviour; the templated "benchmark labels this example" evidence text may be a shortcut.
-3. Start S2: soft-prompt tuning on top of the Qwen2.5-Coder-1.5B baseline.
+1. Provision the self-hosted runner with the base model and S2 adapter, open a planted-vulnerability PR, and confirm the check fails and comments once.
+2. Merge a clean PR and confirm the snapshot and journal entry are posted through the API and render on the dashboard.
+3. Re-calibrate the CPU gate on validation with the exact deployment scorer and record the new frozen threshold before any precision claim.
 
 ## Open Questions
 
@@ -68,6 +81,7 @@ Update this file after every meaningful implementation or specification change. 
 - **E4 scenario count:** start around 30 scenarios and add more if variance is high; preregister metrics, cases, and scoring before results are inspected.
 - **Raw log path and retention policy:** agree after checking storage constraints; raw and normalised files remain partitioned by run ID.
 - **SSE reconnection behaviour:** `GET /stream` is specified for live updates; exact reconnect and replay semantics may need a decision during implementation.
+- **Shift-left CPU gate threshold:** S2 calibrated `0.6382153459988354` on Kaggle; the CPU scorer orders scores differently and flags every validation record at that value. The owner chose to proceed with the base plus adapter; re-calibrate on validation with the deployment scorer before claiming precision.
 
 ## Architecture Decisions
 
@@ -118,6 +132,22 @@ S1 verification (owner-held training notebook, `/home/zoro/References/data/left-
 - Held-out evaluation over the 143 detection test records: accuracy 0.7343, precision 0.9565, recall 0.3729, F1 0.5366; TP 22 / TN 83 / FP 1 / FN 37; valid JSON 143/143.
 - The adapter was exported to `models/cyberguardian-lora-adapter-v1.zip`.
 - Semgrep baseline command: `python experiments/s1/s1_eval.py semgrep` using the `lang/security` and `flask/security` rule sets. Observed: accuracy 0.4895, precision 0.3333, recall 0.2373, F1 0.2772, false-positive rate 0.3333; TP 14 / TN 56 / FP 28 / FN 45. Recorded in `experiments/s1/results/semgrep_metrics.json` and summarized in `experiments/s1/RESULTS.md`.
+
+S2 verification (owner Kaggle export plus local CPU runs):
+
+- Adapter export `models/cyberguardian-s2-export/`: PEFT prompt tuning, 10 virtual tokens, base frozen, 15,360 trainable parameters, Transformers 5.20.2, PEFT 0.21.2, Torch 2.11.0+cu130, Tesla T4.
+- Validation calibration `s2_2_calibration.json`: 141 validation records, target precision 0.90, frozen threshold `0.6382153459988354`, metrics precision 0.900 / recall 0.397 / F1 0.551 / FPR 0.0411, test data not used.
+- `.venv-cpu/bin/python experiments/s2/infer_s2.py` (full-sequence CPU scorer): precision 0.455 / recall 0.897 / F1 0.604 / FPR 1.000 at the frozen threshold; 13,150 s for 141 records. Recorded in `experiments/s2/reports/`.
+- Parity caveat recorded in `experiments/s2/RESULTS.md`.
+
+S3 verification commands and observed outcomes:
+
+- `python -m pytest -q` in `services/api`: 14 passed (alerts, auth, snapshots, journal).
+- `python -m pytest -q` in `services/shiftleft`: 9 passed (extractor, gate, snapshot).
+- `PYTHONPATH=services/shiftleft python -m app.cli snapshot --repo . --commit smoke123 --output ...`: 33 files, 118 functions, 10 routes extracted.
+- `.venv-cpu/bin/python -m app.cli review --reviewer qwen` on one changed function: base plus adapter loaded and scored in about 33 s, confidence 0.6291 (advisory at 0.6382).
+- `npm run build` in `services/dashboard`: TypeScript check and Vite production build passed with the snapshot and journal views.
+- GitHub Actions workflows written; no self-hosted runner or repository secrets were available, so the PR gate and merge snapshot were not observed on GitHub.
 
 Notes:
 

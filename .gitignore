@@ -1,7 +1,7 @@
 # Python
 __pycache__/
 *.py[cod]
-.venv/
+.venv*/
 venv/
 .pytest_cache/
 *.egg-info/
@@ -17,6 +17,9 @@ dist/
 .env
 deploy/.env
 data/
+
+# Large local model weights (base model stays out of git; adapters are tracked)
+models/base/
 
 # Editors and OS
 .DS_Store

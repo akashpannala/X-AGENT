@@ -100,3 +100,76 @@ def test_create_alert_stores_through_session(
 
 def test_list_alerts_requires_admin(client: TestClient) -> None:
     assert client.get("/alerts").status_code == 401
+
+
+def test_create_snapshot_requires_service_token(client: TestClient) -> None:
+    payload = {"commit_sha": "abc123", "data": {"routes": []}}
+    assert client.post("/snapshots", json=payload).status_code == 401
+
+
+def test_create_snapshot_stores_snapshot_and_diff(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    payload = {
+        "commit_sha": "abc123",
+        "pr_number": 7,
+        "author": "dev",
+        "check_result": "success",
+        "data": {"routes": ["GET /login"]},
+        "diff": {"from_sha": "def456", "diff": {"routes_added": []}},
+    }
+    response = client.post("/snapshots", json=payload, headers=SERVICE_HEADERS)
+    assert response.status_code == 200
+    assert response.json() == {"id": "abc123", "commit_sha": "abc123"}
+    assert fake_session.committed is True
+    assert len(fake_session.statements) == 2
+
+
+def test_get_snapshot_requires_admin(client: TestClient) -> None:
+    assert client.get("/snapshots/abc123").status_code == 401
+    assert client.get("/snapshots").status_code == 401
+
+
+def test_create_journal_entry_requires_auth(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    payload = {"kind": "pr_merge", "body": "merged"}
+    assert client.post("/journal", json=payload).status_code == 401
+    assert fake_session.statements == []
+
+
+def test_create_journal_entry_with_service_token(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    payload = {
+        "kind": "pr_merge",
+        "author": "dev",
+        "pr_number": 7,
+        "files": ["app/main.py"],
+        "route_keys": ["POST /login"],
+        "body": "merged",
+        "source": "github",
+        "trust_level": "T1",
+    }
+    response = client.post("/journal", json=payload, headers=SERVICE_HEADERS)
+    assert response.status_code == 200
+    assert response.json()["id"]
+    assert fake_session.committed is True
+
+
+def test_create_journal_entry_with_admin_token(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    token = login(client)
+    response = client.post(
+        "/journal",
+        json={"kind": "note", "body": "expected traffic"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 200
+    assert response.json()["id"]
+    assert fake_session.committed is True
+
+
+def test_list_journal_requires_admin(client: TestClient) -> None:
+    assert client.get("/journal").status_code == 401

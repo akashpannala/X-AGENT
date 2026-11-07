@@ -1,0 +1,85 @@
+name: CyberGuardian Review
+
+# Shift-left gate: review changed Python functions and fail on blocking findings.
+# Runs on a self-hosted, container-isolated runner (R7). The base model and the
+# S2 adapter must be provisioned on the runner at models/ (base is gitignored).
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+  checks: write
+
+jobs:
+  review:
+    runs-on: self-hosted
+    env:
+      REVIEW_THRESHOLD: "0.6382153459988354"
+      BASE_DIR: models/base/qwen2.5-coder-1.5b-instruct
+      ADAPTER_DIR: models/cyberguardian-s2-export
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute pull request diff
+        run: git diff "origin/${{ github.base_ref }}...HEAD" --unified=0 > pr.diff
+
+      - name: Install reviewer
+        run: python -m pip install -e services/shiftleft
+
+      - name: Review changed functions
+        id: review
+        run: |
+          python -m app.cli review \
+            --repo . \
+            --diff pr.diff \
+            --threshold "$REVIEW_THRESHOLD" \
+            --reviewer qwen \
+            --base-dir "$BASE_DIR" \
+            --adapter-dir "$ADAPTER_DIR" \
+            --output findings.json
+
+      - name: Upload findings artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cyberguardian-findings
+          path: findings.json
+
+      - name: Post pull request comment
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          path = Path("findings.json")
+          if path.exists():
+              data = json.loads(path.read_text())
+          else:
+              data = {"reviewed_functions": 0, "failed": False, "blocking": [], "advisory": []}
+
+          lines = ["## CyberGuardian shift-left review", ""]
+          lines.append(f"Reviewed functions: **{data.get('reviewed_functions', 0)}**")
+          lines.append(f"Gate threshold: **{data.get('threshold', 'n/a')}**")
+          lines.append(
+              "Result: **" + ("FAIL — blocking findings" if data.get("failed") else "PASS") + "**"
+          )
+          if data.get("blocking"):
+              lines += ["", "### Blocking findings", ""]
+              for item in data["blocking"]:
+                  lines.append(
+                      f"- `{item['file']}:{item['line']}` `{item['function']}` "
+                      f"(confidence {item['confidence']:.3f}) — {item['explanation']}"
+                  )
+          if data.get("advisory"):
+              lines += ["", f"Advisory findings: {len(data['advisory'])} (below threshold)"]
+          lines += ["", "_Findings stay in GitHub; nothing is posted to the platform API from this job._"]
+          Path("comment.md").write_text("\n".join(lines) + "\n")
+          PY
+          gh pr comment "${{ github.event.pull_request.number }}" --body-file comment.md
