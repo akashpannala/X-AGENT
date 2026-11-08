@@ -2,7 +2,7 @@
 
 CyberGuardian is a self-hosted hybrid cybersecurity platform that connects **shift-left code auditing** with **runtime attack detection and AI-assisted, report-only incident investigation**. A shared context-memory layer carries application knowledge from development into runtime investigations.
 
-> **Project status:** S0 Foundations is implemented and verified. The S1 code data and LoRA SFT baseline are trained and evaluated on the held-out test split (accuracy 0.7343, precision 0.9565, recall 0.3729, F1 0.5366). S2 produced a 10-token soft-prompt adapter with a validation-only frozen threshold. The S3 shift-left vertical slice (snapshot/journal API, AST reviewer gate, GitHub Actions, dashboard views) is implemented and unit-tested; the GitHub runner path and the runtime detector, agents, and live SOC are not yet observed end to end.
+> **Project status:** S0 Foundations is implemented and verified. The S1 code data and LoRA SFT baseline are trained and evaluated on the held-out test split (accuracy 0.7343, precision 0.9565, recall 0.3729, F1 0.5366). S2 produced a 10-token soft-prompt adapter with a validation-only frozen threshold. The S3 shift-left vertical slice (snapshot/journal API, AST reviewer gate, dashboard views) is implemented and unit-tested; the GitHub runner path and the runtime detector, agents, and live SOC are not yet observed end to end.
 
 ## Architecture
 
