@@ -39,9 +39,6 @@ CyberGuardian/
 │   ├── dashboard/         React 19 + Vite + TypeScript (Astryx)
 │   ├── agents/            LangGraph report-only agent skeleton
 │   └── shiftleft/         AST extraction, reviewer gate, snapshot writer
-├── experiments/
-│   ├── s1/                baselines and RESULTS.md
-│   └── s2/                soft-prompt export checks and RESULTS.md
 ├── models/                tracked adapters; base weights stay local
 ├── deploy/                Docker Compose and environment template
 ├── tests/                 repository-level checks
@@ -105,6 +102,6 @@ For development without Docker:
 
 ## Project progress
 
-S0 is complete. The S1 data pipeline, instruction dataset, grouped train/validation/test split, and LoRA SFT baseline are done and evaluated; see [`experiments/s1/RESULTS.md`](experiments/s1/RESULTS.md). S2 soft-prompt tuning and its CPU scoring caveat are recorded in [`experiments/s2/RESULTS.md`](experiments/s2/RESULTS.md). The S3 shift-left slice is implemented and unit-tested.
+S0 is complete. The S1 data pipeline, instruction dataset, grouped train/validation/test split, and LoRA SFT baseline are done and evaluated. S2 soft-prompt tuning produced a 10-token adapter with a validation-only frozen threshold; the CPU scorer diverges from the Kaggle calibration, so the gate must be re-calibrated before any precision claim. The S3 shift-left slice is implemented and unit-tested.
 
 Outstanding: the zero-shot Qwen baseline row, the end-to-end self-hosted GitHub runner check, and re-calibrating the CPU gate on validation with the exact deployment scorer before any precision claim. See `AGENTS.md` for the sprint roadmap.

@@ -25,3 +25,6 @@ models/base/
 .DS_Store
 .idea/
 .vscode/
+
+# Extracted adapter directory (the zip is the tracked artifact)
+models/cyberguardian-lora-adapter-v1/

@@ -24,7 +24,7 @@ Read `README.md` first for what the project is, the architecture, the tech stack
 - Inspect the repository before scaffolding, moving, renaming, or replacing files. Avoid duplicate services or parallel implementations.
 - Keep shift-left, platform/API, dashboard, runtime pipeline, detector, enforcement, agents, and memory responsibilities separate.
 - Do not silently choose an unresolved technology or behaviour. Ask the owner.
-- When a sprint advances, update the status in `README.md` and record results in the relevant `experiments/*/RESULTS.md`.
+- When a sprint advances, update the status in `README.md` and record results with run IDs and versions.
 - Do not advance to the next sprint until the current sprint's exit check passes.
 
 ## Sprint roadmap
@@ -177,4 +177,4 @@ Never cut R1–R11, the held-out attack class, mandatory baselines, calibrated t
 
 ## Current status
 
-S0–S3 are implemented and unit-tested. S4 (Lab and Data) is next. Open items: the zero-shot Qwen baseline row and the end-to-end GitHub runner check. See `README.md` and `experiments/s1/RESULTS.md`, `experiments/s2/RESULTS.md`.
+S0–S3 are implemented and unit-tested. S4 (Lab and Data) is next. Open items: the zero-shot Qwen baseline row and the end-to-end GitHub runner check.
