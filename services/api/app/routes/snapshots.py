@@ -21,6 +21,7 @@ class DiffIn(BaseModel):
 
 class SnapshotIn(BaseModel):
     commit_sha: str
+    repo: str | None = None
     merged_at: datetime | None = None
     pr_number: int | None = None
     author: str | None = None
@@ -49,6 +50,7 @@ def create_snapshot(
         .values(
             id=snapshot_id,
             commit_sha=body.commit_sha,
+            repo=body.repo,
             merged_at=body.merged_at,
             pr_number=body.pr_number,
             author=body.author,

@@ -7,13 +7,38 @@ from app.main import app
 SERVICE_HEADERS = {"X-Service-Token": "test-service-token"}
 
 
+class FakeMappings:
+    def __init__(self, rows: list[dict]) -> None:
+        self._rows = rows
+
+    def first(self) -> dict | None:
+        return self._rows[0] if self._rows else None
+
+    def all(self) -> list[dict]:
+        return list(self._rows)
+
+
+class FakeResult:
+    def __init__(self, rows: list[dict]) -> None:
+        self._rows = rows
+
+    def mappings(self) -> FakeMappings:
+        return FakeMappings(self._rows)
+
+
 class FakeSession:
     def __init__(self) -> None:
         self.statements: list[object] = []
         self.committed = False
+        self._queued: list[list[dict]] = []
 
-    def execute(self, statement: object) -> None:
+    def queue(self, *rows: dict) -> None:
+        self._queued.append(list(rows))
+
+    def execute(self, statement: object) -> FakeResult:
         self.statements.append(statement)
+        rows = self._queued.pop(0) if self._queued else []
+        return FakeResult(rows)
 
     def commit(self) -> None:
         self.committed = True

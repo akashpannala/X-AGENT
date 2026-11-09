@@ -6,7 +6,15 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .config import get_settings
 from .db import configure
-from .routes import alerts, auth, journal, snapshots
+from .routes import (
+    alerts,
+    auth,
+    connections,
+    internal,
+    journal,
+    reviews,
+    snapshots,
+)
 
 
 @asynccontextmanager
@@ -33,6 +41,9 @@ app.include_router(auth.router)
 app.include_router(alerts.router)
 app.include_router(snapshots.router)
 app.include_router(journal.router)
+app.include_router(connections.router)
+app.include_router(reviews.router)
+app.include_router(internal.router)
 
 
 @app.get("/health")

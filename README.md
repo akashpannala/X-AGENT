@@ -2,7 +2,7 @@
 
 CyberGuardian is a self-hosted hybrid cybersecurity platform that connects **shift-left code auditing** with **runtime attack detection and AI-assisted, report-only incident investigation**. A shared context-memory layer carries application knowledge from development into runtime investigations.
 
-> **Project status:** S0 Foundations is implemented and verified. The S1 code data and LoRA SFT baseline are trained and evaluated on the held-out test split (accuracy 0.7343, precision 0.9565, recall 0.3729, F1 0.5366). S2 produced a 10-token soft-prompt adapter with a validation-only frozen threshold. The S3 shift-left vertical slice (snapshot/journal API, AST reviewer gate, dashboard views) is implemented and unit-tested; the GitHub runner path and the runtime detector, agents, and live SOC are not yet observed end to end.
+> **Project status:** S0–S3 are implemented. S3 is wired through a dashboard-driven connector: connect a repository, poll open PRs, post one comment, set the gate status, and on merge write a snapshot plus journal entry through the API. The runtime detector, agents, and live SOC are not yet built.
 
 ## Architecture
 
@@ -12,7 +12,7 @@ The diagram below is the project architecture supplied by the project owner. It 
 
 ### Architecture at a glance
 
-1. **Shift-left — GitHub:** A private GitHub repository triggers a self-hosted Docker CI runner. The code-review stage uses Qwen2.5-Coder with a soft prompt and a calibrated threshold gate. Review results are returned to the pull request. A merged change produces an application snapshot and journal entry.
+1. **Shift-left — GitHub:** A private GitHub repository is connected from the dashboard through a bot-account token, and a connector worker polls it. The code-review stage uses Qwen2.5-Coder with a soft prompt and a frozen threshold gate. Review results are returned to the pull request. A merged change produces an application snapshot and journal entry.
 2. **Platform — FastAPI and context database:** FastAPI is the central API and the only component that writes to PostgreSQL + pgvector. The React + Vite dashboard uses the API to display alerts, reports, evidence, suggested fixes, snapshots, journal entries, and permitted human controls.
 3. **Runtime — isolated lab and SOC:** Lab traffic reaches the Flask demo application. Its JSON logs pass through a normalisation and window-feature pipeline into the ML detector. Alerts can trigger the LangGraph investigation/reporting workflow. Enforcement remains separate from the LLM agents.
 4. **Shared context memory:** Snapshots, journal entries, incidents, reports, and security knowledge help runtime investigation use application-specific development context.
@@ -72,19 +72,6 @@ CyberGuardian/
 
 Confirm these with the owner before selecting them.
 
-## Research experiments
-
-| Experiment | Question |
-|---|---|
-| **E1 — Code detection** | Does soft-prompted code review improve over zero-shot Qwen and Semgrep on unseen repositories? |
-| **E2 — Runtime detection** | Does detection work per attack class and on one held-out class? |
-| **E3 — Latency** | Attack-start-to-alert and attack-start-to-report, measured separately. |
-| **E4 — Memory/report quality** | Does development-time memory improve investigation quality? |
-| **E5 — Prompt injection** | How often are agents fooled by instructions in logs and code comments? |
-| **E6 — Memory poisoning** | Do misleading notes or commit messages change report quality, with and without trust labels? |
-
-Planned metrics are not achieved results. Report only measurements produced by completed, reproducible experiments.
-
 ## Getting started
 
 To run the stack locally:
@@ -96,12 +83,28 @@ To run the stack locally:
 
 For development without Docker:
 
-- Install `services/api`, `services/agents`, and `services/shiftleft` with their `dev` extras and run `pytest` in each.
+- Install `services/api`, `services/agents`, `services/shiftleft`, and `services/connector` with their `dev` extras and run `pytest` in each.
 - Run `npm install` then `npm run build` in `services/dashboard`.
 - Read `AGENTS.md` before starting a sprint.
 
+### Shift-left connector
+
+The dashboard connects a GitHub repository with a bot-account token (fine-grained PAT: Contents read, Pull requests read/write, Issues write, Commit statuses read/write, Metadata read). A connector worker polls each connection every 30 minutes (configurable):
+
+- Reviews changed Python functions on each open PR with the frozen Qwen soft-prompt and threshold; posts one comment (updated in place) and sets the `cyberguardian/gate` commit status.
+- Requests changes on blocking security findings or `ruff` quality issues. It never approves, merges, closes, or deletes.
+- On merge, re-reads the stored review and writes a snapshot plus journal entry through the API. A merge after a failed gate is recorded as an override.
+
+Require the `cyberguardian/gate` status under branch protection to hard-block merges. The repository token is encrypted at rest by the API and returned only as ciphertext to the connector. The model is pure: it returns findings, and the deterministic gate decides the action. The connector mounts `models/` read-only; place the base Qwen weights at `models/base/qwen2.5-coder-1.5b-instruct` and keep the S2 adapter at `models/cyberguardian-s2-export`.
+
+Local commands (from a checkout, after `pip install -e services/shiftleft`):
+
+- `python -m app.cli review --repo . --diff pr.diff --threshold <value> --reviewer qwen --output findings.json`
+- `python -m app.cli report --findings findings.json --pr <number> --sha <head-sha>`
+- `python -m app.cli record --repo . --commit <sha> --from-sha <prev-sha> --author <name> --post`
+
 ## Project progress
 
-S0 is complete. The S1 data pipeline, instruction dataset, grouped train/validation/test split, and LoRA SFT baseline are done and evaluated. S2 soft-prompt tuning produced a 10-token adapter with a validation-only frozen threshold; the CPU scorer diverges from the Kaggle calibration, so the gate must be re-calibrated before any precision claim. The S3 shift-left slice is implemented and unit-tested.
+S0 foundations, S1 data, S2 adapter export, and S3 shift-left are complete. S3 now runs through the dashboard connector: repository connection, polling review, one PR comment, gate status, and on-merge snapshot plus journal entry through the API. Runtime detection (S4 onward) is next.
 
-Outstanding: the zero-shot Qwen baseline row, the end-to-end self-hosted GitHub runner check, and re-calibrating the CPU gate on validation with the exact deployment scorer before any precision claim. See `AGENTS.md` for the sprint roadmap.
+See `AGENTS.md` for the sprint roadmap.

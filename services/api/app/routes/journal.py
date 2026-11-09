@@ -18,6 +18,7 @@ router = APIRouter(prefix="/journal", tags=["journal"])
 class JournalIn(BaseModel):
     journal_id: str | None = None
     kind: str
+    repo: str | None = None
     author: str | None = None
     created_at: datetime | None = None
     pr_number: int | None = None
@@ -45,6 +46,7 @@ def create_journal_entry(
         .values(
             id=entry_id,
             kind=body.kind,
+            repo=body.repo,
             author=body.author,
             created_at=created_at,
             pr_number=body.pr_number,

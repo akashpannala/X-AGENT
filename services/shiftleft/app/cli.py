@@ -3,13 +3,25 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
+import subprocess
 import sys
+import tarfile
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from .extractor import changed_ranges, extract_functions, select_changed
 from .gate import apply_gate
+from .github import (
+    DEFAULT_CONTEXT,
+    GitHubClient,
+    extract_findings,
+    merge_outcome,
+    render_review_comment,
+)
 from .reviewer import NullReviewer, QwenSoftPromptReviewer, Reviewer
 from .snapshot import build_diff, build_snapshot
 from .writer import ApiWriter
@@ -65,63 +77,231 @@ def run_review(args: argparse.Namespace) -> int:
     return 1 if gate.failed else 0
 
 
-def run_snapshot(args: argparse.Namespace) -> int:
-    repo = Path(args.repo).resolve()
+def run_report(args: argparse.Namespace) -> int:
+    """Post/update the single PR comment and set the gate commit status."""
+
+    path = Path(args.findings) if args.findings else None
+    ran = bool(path and path.exists())
+    gate: dict[str, Any] = json.loads(path.read_text(encoding="utf-8")) if ran else {}
+
+    client = GitHubClient()
+    body = render_review_comment(gate if ran else {})
+    comment_url = client.upsert_comment(args.pr, body)
+
+    failed = (not ran) or bool(gate.get("failed", False))
+    blocking = len(gate.get("blocking") or [])
+    if not ran:
+        description = "CyberGuardian review did not run"
+    elif failed:
+        description = f"CyberGuardian review failed: {blocking} blocking finding(s)"
+    else:
+        description = "CyberGuardian review passed"
+    client.set_status(
+        args.sha,
+        "failure" if failed else "success",
+        description,
+        context=args.context,
+        target_url=comment_url or None,
+    )
+    print(json.dumps({"failed": failed, "comment_url": comment_url}))
+    return 1 if failed else 0
+
+
+def _snapshot_at(repo: Path, ref: str) -> dict[str, Any] | None:
+    """Materialise a previous commit's tree and build its structural snapshot."""
+
+    try:
+        archive = subprocess.run(
+            ["git", "-C", str(repo), "archive", "--format=tar", ref],
+            check=True,
+            capture_output=True,
+        ).stdout
+    except (FileNotFoundError, subprocess.CalledProcessError):
+        return None
+    with tempfile.TemporaryDirectory() as tmp:
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+            tar.extractall(tmp)
+        return build_snapshot(Path(tmp))
+
+
+def _journal_payloads(
+    current: dict[str, Any],
+    *,
+    commit: str,
+    pr: int | None,
+    author: str | None,
+    check_result: str,
+    override: bool,
+) -> list[dict[str, Any]]:
+    entries: list[dict[str, Any]] = [
+        {
+            "kind": "pr_merge",
+            "author": author,
+            "pr_number": pr,
+            "files": current["files"],
+            "route_keys": [route["key"] for route in current["routes"]],
+            "body": (
+                f"Merged commit {commit} after check '{check_result}'"
+                + (" with override" if override else "")
+                + "."
+            ),
+            "source": "github",
+            "trust_level": "T1",
+        }
+    ]
+    if override:
+        entries.append(
+            {
+                "kind": "override",
+                "author": author,
+                "pr_number": pr,
+                "files": [],
+                "route_keys": [],
+                "body": (
+                    f"Required check '{check_result}' overridden to merge "
+                    f"commit {commit}."
+                ),
+                "source": "github",
+                "trust_level": "T1",
+            }
+        )
+    return entries
+
+
+def _assemble(
+    repo: Path,
+    *,
+    commit: str,
+    pr: int | None,
+    author: str | None,
+    check_result: str,
+    override: bool,
+    gate: dict[str, Any] | None,
+    from_sha: str | None,
+    previous: dict[str, Any] | None,
+) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
     current = build_snapshot(repo)
-    previous = None
-    if args.previous:
-        previous = json.loads(Path(args.previous).read_text(encoding="utf-8"))
+    if previous is None and from_sha:
+        previous = _snapshot_at(repo, from_sha)
     diff = build_diff(previous, current)
 
-    open_findings = []
-    if args.findings:
-        findings_payload = json.loads(Path(args.findings).read_text(encoding="utf-8"))
-        open_findings = findings_payload.get("blocking", [])
-
+    open_findings = list((gate or {}).get("blocking") or [])
     data = {
         **current,
         "open_findings": open_findings,
-        "check_result": args.check_result,
-        "override": args.override,
+        "check_result": check_result,
+        "override": override,
     }
-    snapshot_payload = {
-        "commit_sha": args.commit,
+    snapshot_payload: dict[str, Any] = {
+        "commit_sha": commit,
         "merged_at": datetime.now(timezone.utc).isoformat(),
-        "pr_number": args.pr,
-        "author": args.author,
-        "check_result": args.check_result,
-        "override": args.override,
+        "pr_number": pr,
+        "author": author,
+        "check_result": check_result,
+        "override": override,
         "data": data,
         "summary": None,
         "summary_trust": None,
     }
-    if args.from_sha:
-        snapshot_payload["diff"] = {"from_sha": args.from_sha, "diff": diff}
+    if from_sha:
+        snapshot_payload["diff"] = {"from_sha": from_sha, "diff": diff}
+    return snapshot_payload, _journal_payloads(
+        current,
+        commit=commit,
+        pr=pr,
+        author=author,
+        check_result=check_result,
+        override=override,
+    ), diff
 
-    journal_payload = {
-        "kind": "pr_merge",
-        "author": args.author,
-        "pr_number": args.pr,
-        "files": current["files"],
-        "route_keys": [route["key"] for route in current["routes"]],
-        "body": (
-            f"Merged commit {args.commit} after check '{args.check_result}'"
-            + (" with override" if args.override else "")
-            + "."
-        ),
-        "source": "github",
-        "trust_level": "T1",
+
+def _post(
+    snapshot_payload: dict[str, Any],
+    journal_payloads: list[dict[str, Any]],
+    *,
+    enabled: bool,
+) -> bool:
+    if not enabled:
+        return False
+    try:
+        writer = ApiWriter()
+    except ValueError as exc:
+        print(f"Skipping API write: {exc}")
+        return False
+    writer.post_snapshot(snapshot_payload)
+    for entry in journal_payloads:
+        writer.post_journal(entry)
+    return True
+
+
+def _load_json(path: str | None) -> dict[str, Any] | None:
+    if not path:
+        return None
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def run_snapshot(args: argparse.Namespace) -> int:
+    repo = Path(args.repo).resolve()
+    gate = _load_json(args.findings)
+    snapshot_payload, journal_payloads, diff = _assemble(
+        repo,
+        commit=args.commit,
+        pr=args.pr,
+        author=args.author,
+        check_result=args.check_result,
+        override=args.override,
+        gate=gate,
+        from_sha=args.from_sha,
+        previous=_load_json(args.previous),
+    )
+    result = {
+        "snapshot": snapshot_payload,
+        "journal": journal_payloads,
+        "diff": diff,
     }
-
-    result = {"snapshot": snapshot_payload, "journal": journal_payload, "diff": diff}
     if args.output:
         Path(args.output).write_text(json.dumps(result, indent=2), encoding="utf-8")
+    _post(snapshot_payload, journal_payloads, enabled=args.post)
+    print(json.dumps(result, indent=2))
+    return 0
 
-    if args.post:
-        writer = ApiWriter()
-        writer.post_snapshot(snapshot_payload)
-        writer.post_journal(journal_payload)
 
+def run_record(args: argparse.Namespace) -> int:
+    """Merge-time writer: resolve the PR review, then snapshot and journal."""
+
+    repo = Path(args.repo).resolve()
+    client = GitHubClient()
+    pr = args.pr
+    gate: dict[str, Any] | None = _load_json(args.findings)
+    if gate is None and pr is None and client.configured:
+        pull = client.find_pull_for_commit(args.commit)
+        if pull is not None:
+            pr = pull.get("number")
+    if gate is None and pr is not None and client.configured:
+        body = client.find_review_comment(pr)
+        gate = extract_findings(body)
+
+    check_result, override = merge_outcome(gate)
+    snapshot_payload, journal_payloads, diff = _assemble(
+        repo,
+        commit=args.commit,
+        pr=pr,
+        author=args.author,
+        check_result=check_result,
+        override=override,
+        gate=gate,
+        from_sha=args.from_sha,
+        previous=_load_json(args.previous),
+    )
+    result = {
+        "snapshot": snapshot_payload,
+        "journal": journal_payloads,
+        "diff": diff,
+    }
+    posted = _post(snapshot_payload, journal_payloads, enabled=args.post)
+    result["posted"] = posted
+    if args.output:
+        Path(args.output).write_text(json.dumps(result, indent=2), encoding="utf-8")
     print(json.dumps(result, indent=2))
     return 0
 
@@ -141,6 +321,13 @@ def build_parser() -> argparse.ArgumentParser:
     review.add_argument("--output", default="")
     review.set_defaults(func=run_review)
 
+    report = sub.add_parser("report", help="Post the PR comment and set gate status")
+    report.add_argument("--findings", default="findings.json")
+    report.add_argument("--pr", type=int, required=True)
+    report.add_argument("--sha", required=True)
+    report.add_argument("--context", default=DEFAULT_CONTEXT)
+    report.set_defaults(func=run_report)
+
     snapshot = sub.add_parser("snapshot", help="Build and post a merge snapshot")
     snapshot.add_argument("--repo", default=".")
     snapshot.add_argument("--commit", required=True)
@@ -154,6 +341,20 @@ def build_parser() -> argparse.ArgumentParser:
     snapshot.add_argument("--output", default="")
     snapshot.add_argument("--post", action="store_true")
     snapshot.set_defaults(func=run_snapshot)
+
+    record = sub.add_parser(
+        "record", help="Resolve the PR review on merge, then snapshot and journal"
+    )
+    record.add_argument("--repo", default=".")
+    record.add_argument("--commit", required=True)
+    record.add_argument("--pr", type=int, default=None)
+    record.add_argument("--author", default=None)
+    record.add_argument("--from-sha", default=None)
+    record.add_argument("--previous", default=None)
+    record.add_argument("--findings", default=None)
+    record.add_argument("--output", default="")
+    record.add_argument("--post", action="store_true")
+    record.set_defaults(func=run_record)
 
     return parser
 

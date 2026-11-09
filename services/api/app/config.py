@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     service_token: str
     session_secret: str
     session_ttl_seconds: int = 3600
+    secret_encryption_key: str = ""
 
 
 @lru_cache

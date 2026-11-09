@@ -36,6 +36,7 @@ snapshots = Table(
     metadata,
     Column("id", String(64), primary_key=True),
     Column("commit_sha", String(64), nullable=False, unique=True),
+    Column("repo", String(256), nullable=True),
     Column("merged_at", DateTime(timezone=True), nullable=True),
     Column("pr_number", Integer, nullable=True),
     Column("author", String(128), nullable=True),
@@ -59,6 +60,7 @@ journal_entries = Table(
     metadata,
     Column("id", String(64), primary_key=True),
     Column("kind", String(32), nullable=False),
+    Column("repo", String(256), nullable=True),
     Column("author", String(128), nullable=True),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("pr_number", Integer, nullable=True),
@@ -67,4 +69,37 @@ journal_entries = Table(
     Column("body", Text, nullable=True),
     Column("source", Text, nullable=True),
     Column("trust_level", String(8), nullable=False),
+)
+
+
+repo_connections = Table(
+    "repo_connections",
+    metadata,
+    Column("id", String(64), primary_key=True),
+    Column("provider", String(32), nullable=False),
+    Column("repo", String(256), nullable=False),
+    Column("token_ciphertext", Text, nullable=False),
+    Column("token_hint", String(16), nullable=False),
+    Column("enabled", Boolean, nullable=False),
+    Column("poll_interval_seconds", Integer, nullable=False),
+    Column("last_polled_at", DateTime(timezone=True), nullable=True),
+    Column("last_error", Text, nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
+
+
+pull_request_reviews = Table(
+    "pull_request_reviews",
+    metadata,
+    Column("id", String(64), primary_key=True),
+    Column("connection_id", String(64), nullable=False),
+    Column("repo", String(256), nullable=False),
+    Column("pr_number", Integer, nullable=False),
+    Column("head_sha", String(64), nullable=False),
+    Column("state", String(32), nullable=False),
+    Column("severity", String(16), nullable=False),
+    Column("reviewed_functions", Integer, nullable=False),
+    Column("findings", JSONB, nullable=False),
+    Column("comment_url", Text, nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False),
 )

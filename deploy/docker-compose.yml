@@ -25,6 +25,7 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
       SERVICE_TOKEN: ${SERVICE_TOKEN}
       SESSION_SECRET: ${SESSION_SECRET}
+      SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY}
     depends_on:
       db:
         condition: service_healthy
@@ -39,5 +40,26 @@ services:
     ports:
       - "127.0.0.1:5173:80"
 
+  connector:
+    build:
+      context: ../services
+      dockerfile: connector/Dockerfile
+    environment:
+      CG_API_URL: http://api:8000
+      CG_SERVICE_TOKEN: ${SERVICE_TOKEN}
+      CG_SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY}
+      CG_SESSION_SECRET: ${SESSION_SECRET}
+      CG_REVIEWER: ${CONNECTOR_REVIEWER:-qwen}
+      CG_MODEL_BASE_DIR: /models/base/qwen2.5-coder-1.5b-instruct
+      CG_MODEL_ADAPTER_DIR: /models/cyberguardian-s2-export
+      CG_THRESHOLD: ${GATE_THRESHOLD:-0.6382153459988354}
+      CG_STATUS_CONTEXT: cyberguardian/gate
+    volumes:
+      - ../models:/models:ro
+      - connector_repos:/var/lib/cyberguardian/repos
+    depends_on:
+      - api
+
 volumes:
   db_data:
+  connector_repos:

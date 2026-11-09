@@ -6,6 +6,11 @@ requires-python = ">=3.12"
 dependencies = []
 
 [project.optional-dependencies]
+model = [
+    "torch>=2.1",
+    "transformers>=4.40",
+    "peft>=0.10",
+]
 dev = [
     "pytest==8.3.4",
 ]
