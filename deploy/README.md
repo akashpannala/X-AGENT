@@ -23,17 +23,17 @@ docker compose version
 ## 3. Code and model weights
 
 ```bash
-git clone --branch v1.0.0 https://github.com/akashpannala/X-AGENT.git
+git clone https://github.com/akashpannala/X-AGENT.git
 cd X-AGENT
 
 mkdir -p models/base
 python3 -m venv /tmp/hf
 /tmp/hf/bin/pip install -q -U "huggingface_hub[cli]"
-/tmp/hf/bin/hf download unsloth/Qwen2.5-Coder-1.5B-Instruct \
+/tmp/hf/bin/hf download Qwen/Qwen2.5-Coder-1.5B-Instruct \
   --local-dir models/base/qwen2.5-coder-1.5b-instruct
 ```
 
-The S2 adapter is already tracked under `models/cyberguardian-s2-export/`. Base model weights are gitignored and must stay on the instance (or an EBS volume).
+Deploy from `main` (or a tag that includes this deployment guide; the `v1.0.0` tag predates the EC2 files). The S2 adapter is already tracked under `models/cyberguardian-s2-export/`. Base model weights are gitignored and must stay on the instance (or an EBS volume).
 
 ## 4. Secrets
 
