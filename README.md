@@ -2,7 +2,7 @@
 
 CyberGuardian is a self-hosted hybrid cybersecurity platform that connects **shift-left code auditing** with **runtime attack detection and AI-assisted, report-only incident investigation**. A shared context-memory layer carries application knowledge from development into runtime investigations.
 
-> **Project status:** **v1.0.0 (shift-left)** is released. S0–S3 are implemented and wired through a dashboard-driven GitHub connector: connect a repository with a bot token, poll open PRs, review with the Qwen2.5-Coder soft-prompt gate, post one comment, set the `cyberguardian/gate` status, and on merge write a snapshot plus journal entry through the API. The runtime detector, agents, and live SOC are not yet built.
+> **Project status:** CyberGuardian is under active development. The first milestone release, **v1.0.0**, ships the **shift-left stack** (sprints S0–S3) through a dashboard-driven GitHub connector: connect a repository with a bot token, poll open PRs, review with the Qwen2.5-Coder soft-prompt gate, post one comment, set the `cyberguardian/gate` status, and on merge write a snapshot plus journal entry through the API. The runtime detector, report-only agents, and live SOC (S4–S8) come next.
 
 ## Architecture
 
@@ -105,6 +105,6 @@ Local commands (from a checkout, after `pip install -e services/shiftleft`):
 
 ## Project progress
 
-S0 foundations, S1 data, S2 adapter export, and S3 shift-left are complete and packaged as release `v1.0.0` (left-shift stack only). S3 runs through the dashboard connector: repository connection, polling review, one PR comment, gate status, and on-merge snapshot plus journal entry through the API. Runtime detection (S4 onward) is next.
+S0 foundations, S1 data, S2 adapter export, and S3 shift-left are complete; milestone release `v1.0.0` packages the shift-left stack only. S3 runs through the dashboard connector: repository connection, polling review, one PR comment, gate status, and on-merge snapshot plus journal entry through the API. Runtime detection (S4 onward) is next.
 
 See `AGENTS.md` for the sprint roadmap.
