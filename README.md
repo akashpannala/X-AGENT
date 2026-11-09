@@ -87,6 +87,16 @@ For development without Docker:
 - Run `npm install` then `npm run build` in `services/dashboard`.
 - Read `AGENTS.md` before starting a sprint.
 
+### Deploying on AWS EC2
+
+For a single-host EC2 deployment, use the production override. Only the dashboard is published, and nginx proxies `/api` to the API container; Postgres and the API stay on the internal Docker network.
+
+```bash
+docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.prod.yml up -d --build
+```
+
+See `deploy/README.md` for instance sizing, base model download, secrets, TLS, upgrades, and backups.
+
 ### Shift-left connector
 
 The dashboard connects a GitHub repository with a bot-account token (fine-grained PAT: Contents read, Pull requests read/write, Issues write, Commit statuses read/write, Metadata read). A connector worker polls each connection every 30 minutes (configurable):
