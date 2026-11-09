@@ -1,6 +1,6 @@
 [project]
 name = "cyberguardian-shiftleft"
-version = "0.1.0"
+version = "1.0.0"
 description = "CyberGuardian shift-left code review and snapshot writer"
 requires-python = ">=3.12"
 dependencies = []

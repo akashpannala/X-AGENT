@@ -24,7 +24,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     yield
 
 
-app = FastAPI(title="CyberGuardian API", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="CyberGuardian API", version="1.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
