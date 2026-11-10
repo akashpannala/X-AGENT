@@ -209,11 +209,10 @@ export default function App() {
                       />
                     </Stack>
                     <Text color="secondary">
-                      Token {connection.token_hint} · every{" "}
-                      {Math.round(connection.poll_interval_seconds / 60)} min ·{" "}
+                      Token {connection.token_hint} · on PR event ·{" "}
                       {connection.last_polled_at
-                        ? `last polled ${new Date(connection.last_polled_at).toISOString()}`
-                        : "not polled yet"}
+                        ? `last triggered ${new Date(connection.last_polled_at).toISOString()}`
+                        : "not triggered yet"}
                     </Text>
                     {connection.last_error ? (
                       <Text className="error-text">{connection.last_error}</Text>
