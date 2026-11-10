@@ -97,9 +97,21 @@ docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.prod.yml up
 
 See `deploy/README.md` for instance sizing, base model download, secrets, TLS, upgrades, and backups.
 
+### Event-driven review (GitHub Action + tunnel)
+
+The connector runs as a trigger server (`cyberguardian-connector --serve`) instead of polling GitHub. The dashboard nginx exposes the internal endpoint at `/hooks/trigger`, and the target repository's `.github/workflows/cyberguardian-review.yml` posts to it on PR events (`opened`, `synchronize`, `reopened`, `closed`) with the `X-Service-Token` header. The endpoint queues a forced connector poll and returns `202` immediately; the connector then reviews open PRs and records merged PRs as snapshots/journals.
+
+For a zero-cost demo without a cloud VM, expose the local dashboard with a Cloudflare quick tunnel:
+
+```bash
+cloudflared tunnel --url http://localhost:5173
+```
+
+Set the target repository's `CYBERGUARDIAN_TRIGGER_URL` variable to `https://<tunnel-host>/hooks/trigger` and `CYBERGUARDIAN_SERVICE_TOKEN` secret to the API service token. Quick-tunnel URLs change when the tunnel restarts, and the machine with the containers must stay on.
+
 ### Shift-left connector
 
-The dashboard connects a GitHub repository with a bot-account token (fine-grained PAT: Contents read, Pull requests read/write, Issues write, Commit statuses read/write, Metadata read). A connector worker polls each connection every 30 minutes (configurable):
+The dashboard connects a GitHub repository with a bot-account token (fine-grained PAT: Contents read, Pull requests read/write, Issues write, Commit statuses read/write, Metadata read). Connector runs are triggered by the GitHub Action through `/hooks/trigger` (the legacy polling loop is still available with `--once`):
 
 - Reviews changed Python functions on each open PR with the frozen Qwen soft-prompt and threshold; posts one comment (updated in place) and sets the `cyberguardian/gate` commit status.
 - Requests changes on blocking security findings or `ruff` quality issues. It never approves, merges, closes, or deletes.

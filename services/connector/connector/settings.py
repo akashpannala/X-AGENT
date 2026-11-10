@@ -22,6 +22,8 @@ class Settings(BaseSettings):
 
     poll_seconds: int = 1800
     tick_seconds: int = 60
+    http_host: str = "0.0.0.0"
+    http_port: int = 9000
     api_timeout: float = 30.0
     git_timeout: int = 300
     work_dir: str = "/var/lib/cyberguardian/repos"

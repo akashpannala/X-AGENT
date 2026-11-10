@@ -37,6 +37,7 @@ services:
       context: ../services/dashboard
     depends_on:
       - api
+      - connector
     ports:
       - "127.0.0.1:5173:80"
 
@@ -44,6 +45,7 @@ services:
     build:
       context: ../services
       dockerfile: connector/Dockerfile
+    command: ["cyberguardian-connector", "--serve"]
     environment:
       CG_API_URL: http://api:8000
       CG_SERVICE_TOKEN: ${SERVICE_TOKEN}

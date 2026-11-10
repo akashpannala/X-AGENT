@@ -40,12 +40,12 @@ class Poller:
             lambda token, repo: GitHubClient(token=token, repo=repo)
         )
 
-    def run_once(self) -> list[str]:
+    def run_once(self, *, force: bool = False) -> list[str]:
         errors: list[str] = []
         for connection in self.api.connections():
             if not connection.get("enabled", True):
                 continue
-            if not self._due(connection):
+            if not force and not self._due(connection):
                 continue
             error: str | None = None
             try:

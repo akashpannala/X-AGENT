@@ -143,6 +143,28 @@ def test_due_treats_zero_interval_as_always_due(tmp_path: Path) -> None:
     assert poller._due(connection) is True
 
 
+def test_force_run_once_bypasses_poll_interval(tmp_path: Path, monkeypatch) -> None:
+    connection = _connection()
+    connection["last_polled_at"] = datetime.now(timezone.utc).isoformat()
+    api = FakeApi(connection)
+    monkeypatch.setattr("connector.poller.decrypt_token", lambda _c, _s: "token")
+    monkeypatch.setattr(
+        "connector.poller.workspace.ensure_repo", lambda *a, **k: tmp_path
+    )
+    poller = Poller(
+        api,
+        _settings(tmp_path),
+        FakeReviewer(),
+        github_factory=lambda _token, _repo: FakeGithub(),
+    )
+
+    assert poller.run_once() == []
+    assert api.polled == []
+
+    assert poller.run_once(force=True) == []
+    assert api.polled == [("c1", None)]
+
+
 def test_poller_reviews_open_pull(tmp_path: Path, monkeypatch) -> None:
     repo = _write_repo(tmp_path)
     connection = _connection()

@@ -24,11 +24,22 @@ def build_reviewer(settings: Settings) -> Reviewer:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="cyberguardian-connector")
     parser.add_argument("--once", action="store_true", help="run one polling pass")
+    parser.add_argument(
+        "--serve",
+        action="store_true",
+        help="run the trigger HTTP server instead of polling",
+    )
     args = parser.parse_args(argv)
 
     settings = Settings()
     api = ApiClient(settings.api_url, settings.service_token, settings.api_timeout)
     poller = Poller(api, settings, build_reviewer(settings))
+
+    if args.serve:
+        from .server import serve
+
+        serve(settings, poller)
+        return 0
 
     while True:
         failed = False
