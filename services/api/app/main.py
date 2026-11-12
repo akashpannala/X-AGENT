@@ -10,8 +10,11 @@ from .routes import (
     alerts,
     auth,
     connections,
+    enforcement,
     internal,
     journal,
+    memory,
+    reports,
     reviews,
     snapshots,
 )
@@ -28,10 +31,7 @@ app = FastAPI(title="CyberGuardian API", version="1.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-    ],
+    allow_origins=get_settings().allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -43,7 +43,12 @@ app.include_router(snapshots.router)
 app.include_router(journal.router)
 app.include_router(connections.router)
 app.include_router(reviews.router)
+app.include_router(reports.router)
+app.include_router(enforcement.router)
+app.include_router(memory.router)
 app.include_router(internal.router)
+app.include_router(reports.internal_router)
+app.include_router(enforcement.internal_router)
 
 
 @app.get("/health")

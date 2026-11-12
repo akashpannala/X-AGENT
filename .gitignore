@@ -20,6 +20,7 @@ data/
 
 # Large local model weights (base model stays out of git; adapters are tracked)
 models/base/
+models/runtime/
 
 # Editors and OS
 .DS_Store

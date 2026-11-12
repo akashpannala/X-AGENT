@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from ..auth import require_service
 from ..db import get_session
-from ..models import pull_request_reviews, repo_connections, snapshots
+from ..models import alerts, pull_request_reviews, repo_connections, snapshots
 
 router = APIRouter(prefix="/internal", tags=["internal"])
 
@@ -38,6 +38,19 @@ def internal_connections(
 ) -> list[dict[str, Any]]:
     rows = (
         session.execute(select(repo_connections).order_by(repo_connections.c.created_at))
+        .mappings()
+        .all()
+    )
+    return [dict(row) for row in rows]
+
+
+@router.get("/alerts")
+def internal_alerts(
+    session: Annotated[Session, Depends(get_session)],
+    _service: Annotated[str, Depends(require_service)],
+) -> list[dict[str, Any]]:
+    rows = (
+        session.execute(select(alerts).order_by(alerts.c.ts.desc()).limit(100))
         .mappings()
         .all()
     )

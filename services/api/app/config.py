@@ -7,11 +7,25 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     database_url: str
-    admin_password: str
+    admin_password: str = ""
     service_token: str
-    session_secret: str
+    session_secret: str = ""
     session_ttl_seconds: int = 3600
     secret_encryption_key: str = ""
+
+    auth_mode: str = "supabase"
+    supabase_url: str = ""
+    supabase_publishable_key: str = ""
+    supabase_secret_key: str = ""
+    supabase_jwt_secret: str = ""
+    supabase_jwt_aud: str = "authenticated"
+    admin_email: str = ""
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    auto_ban_threshold: float = 0.9
+
+    @property
+    def allowed_origins(self) -> list[str]:
+        return [item.strip() for item in self.cors_origins.split(",") if item.strip()]
 
 
 @lru_cache

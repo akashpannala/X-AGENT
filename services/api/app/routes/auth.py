@@ -24,6 +24,11 @@ def login(
     body: LoginRequest,
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> LoginResponse:
+    if settings.auth_mode != "local":
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="password login disabled; use Supabase Auth",
+        )
     if not verify_password(body.password, settings):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

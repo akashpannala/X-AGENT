@@ -9,6 +9,7 @@ from sqlalchemy import (
     Table,
     Text,
 )
+from pgvector.sqlalchemy import Vector
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 
 metadata = MetaData()
@@ -69,6 +70,73 @@ journal_entries = Table(
     Column("body", Text, nullable=True),
     Column("source", Text, nullable=True),
     Column("trust_level", String(8), nullable=False),
+)
+
+
+reports = Table(
+    "reports",
+    metadata,
+    Column("id", String(64), primary_key=True),
+    Column("alert_id", String(64), nullable=False),
+    Column("hypothesis", Text, nullable=True),
+    Column("severity", String(16), nullable=True),
+    Column("severity_inputs", JSONB, nullable=True),
+    Column("suggested_fix", Text, nullable=True),
+    Column("evidence", JSONB, nullable=True),
+    Column("memory_citations", JSONB, nullable=True),
+    Column("complete", Boolean, nullable=False),
+    Column("acknowledged_by", String(128), nullable=True),
+    Column("acknowledged_at", DateTime(timezone=True), nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
+
+
+agent_runs = Table(
+    "agent_runs",
+    metadata,
+    Column("id", String(64), primary_key=True),
+    Column("alert_id", String(64), nullable=False),
+    Column("agent", String(64), nullable=False),
+    Column("input", JSONB, nullable=True),
+    Column("output", JSONB, nullable=True),
+    Column("model", String(128), nullable=True),
+    Column("started_at", DateTime(timezone=True), nullable=True),
+    Column("finished_at", DateTime(timezone=True), nullable=True),
+)
+
+
+bans = Table(
+    "bans",
+    metadata,
+    Column("id", String(64), primary_key=True),
+    Column("ip", String(64), nullable=False),
+    Column("source", String(16), nullable=False),
+    Column("reason", Text, nullable=True),
+    Column("alert_id", String(64), nullable=True),
+    Column("created_by", String(128), nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("expires_at", DateTime(timezone=True), nullable=True),
+    Column("revoked_at", DateTime(timezone=True), nullable=True),
+)
+
+
+allowlist = Table(
+    "allowlist",
+    metadata,
+    Column("ip", String(64), primary_key=True),
+    Column("note", Text, nullable=True),
+)
+
+
+kb_chunks = Table(
+    "kb_chunks",
+    metadata,
+    Column("id", String(64), primary_key=True),
+    Column("source", Text, nullable=False),
+    Column("ref_id", String(128), nullable=True),
+    Column("title", Text, nullable=True),
+    Column("text", Text, nullable=False),
+    Column("embedding", Vector(384), nullable=True),
 )
 
 
