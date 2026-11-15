@@ -13,7 +13,8 @@ class Settings(BaseSettings):
     secret_encryption_key: str = ""
     session_secret: str = ""
 
-    reviewer: str = "qwen"
+    reviewer: str = "http"
+    model_api_url: str = "http://model-api:8100"
     model_base_dir: str = "/models/base/qwen2.5-coder-1.5b-instruct"
     model_adapter_dir: str = "/models/cyberguardian-s2-export"
     model_max_length: int = 1024

@@ -7,8 +7,11 @@ never act on code.
 
 from __future__ import annotations
 
+import json
+import urllib.error
+import urllib.request
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from .extractor import FunctionUnit
 from .gate import Finding
@@ -33,6 +36,61 @@ class NullReviewer:
 
     def review(self, unit: FunctionUnit) -> Finding | None:
         return None
+
+
+class HttpReviewer:
+    """Call the model gateway; a stub gateway honestly returns no finding."""
+
+    def __init__(
+        self,
+        base_url: str,
+        service_token: str = "",
+        timeout: float = 60.0,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.service_token = service_token
+        self.timeout = timeout
+
+    def review(self, unit: FunctionUnit) -> Finding | None:
+        payload = {
+            "function": {
+                "path": unit.path,
+                "line": unit.lineno,
+                "function": unit.qualname,
+                "source": unit.source,
+            }
+        }
+        request = urllib.request.Request(
+            f"{self.base_url}/v1/left-shift/review",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "X-Service-Token": self.service_token,
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                body = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(
+                f"model API review failed ({exc.code}): {detail}"
+            ) from exc
+        raw: Any = body.get("finding") if isinstance(body, dict) else None
+        if not raw:
+            return None
+        if not isinstance(raw, dict):
+            raise RuntimeError("model API returned a malformed finding")
+        return Finding(
+            file=str(raw.get("file") or unit.path),
+            line=int(raw.get("line") or unit.lineno),
+            function=str(raw.get("function") or unit.qualname),
+            cwe=raw.get("cwe"),
+            confidence=float(raw.get("confidence", 0.0)),
+            explanation=str(raw.get("explanation") or "model API finding"),
+            fix=raw.get("fix"),
+        )
 
 
 class QwenSoftPromptReviewer:

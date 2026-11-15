@@ -4,7 +4,7 @@ import argparse
 import sys
 import time
 
-from app.reviewer import NullReviewer, QwenSoftPromptReviewer, Reviewer
+from app.reviewer import HttpReviewer, NullReviewer, QwenSoftPromptReviewer, Reviewer
 
 from .api import ApiClient
 from .poller import Poller
@@ -12,13 +12,20 @@ from .settings import Settings
 
 
 def build_reviewer(settings: Settings) -> Reviewer:
-    if settings.reviewer == "null":
+    if settings.reviewer in {"null", "stub", "zero_shot"}:
         return NullReviewer()
-    return QwenSoftPromptReviewer(
-        base_dir=settings.model_base_dir,
-        adapter_dir=settings.model_adapter_dir,
-        max_length=settings.model_max_length,
-    )
+    if settings.reviewer in {"http", "model_api"}:
+        return HttpReviewer(
+            settings.model_api_url,
+            service_token=settings.service_token,
+        )
+    if settings.reviewer == "qwen":
+        return QwenSoftPromptReviewer(
+            base_dir=settings.model_base_dir,
+            adapter_dir=settings.model_adapter_dir,
+            max_length=settings.model_max_length,
+        )
+    raise ValueError(f"Unknown reviewer backend: {settings.reviewer}")
 
 
 def main(argv: list[str] | None = None) -> int:
