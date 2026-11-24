@@ -12,6 +12,7 @@
     "@astryxdesign/core": "0.7.23",
     "@astryxdesign/theme-neutral": "0.7.23",
     "@stylexjs/stylex": "0.19.2",
+    "@supabase/supabase-js": "^2.47.10",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
