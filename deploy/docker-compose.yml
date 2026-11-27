@@ -2,6 +2,7 @@ name: cyberguardian
 
 services:
   db:
+    profiles: ["local-db"]
     image: pgvector/pgvector:pg16
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
@@ -21,25 +22,43 @@ services:
     build:
       context: ../services/api
     environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://cyberguardian:cyberguardian@db:5432/cyberguardian}
+      AUTH_MODE: ${AUTH_MODE:-local}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       SERVICE_TOKEN: ${SERVICE_TOKEN}
       SESSION_SECRET: ${SESSION_SECRET}
       SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY}
-    depends_on:
-      db:
-        condition: service_healthy
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      SUPABASE_PUBLISHABLE_KEY: ${SUPABASE_PUBLISHABLE_KEY:-}
+      SUPABASE_SECRET_KEY: ${SUPABASE_SECRET_KEY:-}
+      SUPABASE_JWT_SECRET: ${SUPABASE_JWT_SECRET:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      AUTO_BAN_THRESHOLD: ${AUTO_BAN_THRESHOLD:-0.9}
     ports:
       - "127.0.0.1:18000:8000"
 
   dashboard:
     build:
       context: ../services/dashboard
+      args:
+        VITE_SUPABASE_URL: ${SUPABASE_URL:-}
+        VITE_SUPABASE_PUBLISHABLE_KEY: ${SUPABASE_PUBLISHABLE_KEY:-}
+        VITE_API_BASE: /api
     depends_on:
       - api
       - connector
     ports:
       - "127.0.0.1:5173:80"
+
+  model-api:
+    build:
+      context: ../services/model_api
+    environment:
+      MODEL_API_MODE: ${MODEL_API_MODE:-stub}
+      MODEL_API_TOKEN: ${SERVICE_TOKEN}
+    ports:
+      - "127.0.0.1:18100:8100"
 
   connector:
     build:
@@ -51,7 +70,8 @@ services:
       CG_SERVICE_TOKEN: ${SERVICE_TOKEN}
       CG_SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY}
       CG_SESSION_SECRET: ${SESSION_SECRET}
-      CG_REVIEWER: ${CONNECTOR_REVIEWER:-qwen}
+      CG_REVIEWER: ${CONNECTOR_REVIEWER:-http}
+      CG_MODEL_API_URL: http://model-api:8100
       CG_MODEL_BASE_DIR: /models/base/qwen2.5-coder-1.5b-instruct
       CG_MODEL_ADAPTER_DIR: /models/cyberguardian-s2-export
       CG_THRESHOLD: ${GATE_THRESHOLD:-0.6382153459988354}
@@ -61,7 +81,61 @@ services:
       - connector_repos:/var/lib/cyberguardian/repos
     depends_on:
       - api
+      - model-api
+
+  agents:
+    build:
+      context: ../services/agents
+    command: ["cyberguardian-agents"]
+    environment:
+      AGENTS_API_URL: http://api:8000
+      AGENTS_SERVICE_TOKEN: ${SERVICE_TOKEN}
+      AGENTS_MODEL_API_URL: http://model-api:8100
+      AGENTS_MODE: ${AGENTS_MODE:-stub}
+      AGENTS_POLL_SECONDS: ${AGENTS_POLL_SECONDS:-30}
+    depends_on:
+      - api
+      - model-api
+
+  lab:
+    build:
+      context: ../services/lab
+    environment:
+      APP_VERSION: ${LAB_APP_VERSION:-lab-demo-0.1.0}
+      LAB_LOG_PATH: /data/logs/requests.jsonl
+    volumes:
+      - lab_data:/data
+    ports:
+      - "127.0.0.1:18200:8200"
+
+  detector:
+    build:
+      context: ../services/detector
+    environment:
+      DETECTOR_MODE: ${DETECTOR_MODE:-stub}
+      DETECTOR_MODEL_DIR: /models/runtime
+    volumes:
+      - ../models/runtime:/models/runtime:ro
+    ports:
+      - "127.0.0.1:18300:8300"
+
+  detector-worker:
+    build:
+      context: ../services/detector
+    command: ["python", "-m", "app.runtime"]
+    environment:
+      DETECTOR_MODE: ${DETECTOR_MODE:-stub}
+      DETECTOR_MODEL_DIR: /models/runtime
+      DETECTOR_FEATURE_FILE: /data/windows.jsonl
+      DETECTOR_API_URL: http://api:8000
+      SERVICE_TOKEN: ${SERVICE_TOKEN}
+    volumes:
+      - ../models/runtime:/models/runtime:ro
+      - lab_data:/data:ro
+    depends_on:
+      - api
 
 volumes:
   db_data:
   connector_repos:
+  lab_data:

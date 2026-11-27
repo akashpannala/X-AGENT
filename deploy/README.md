@@ -1,6 +1,6 @@
 # Deploying CyberGuardian on AWS EC2
 
-Target: a single Ubuntu EC2 instance running the Docker Compose stack (PostgreSQL + pgvector, FastAPI, dashboard nginx, connector worker). This matches the current `v1.0.0` shift-left milestone.
+Target: a single Ubuntu EC2 instance running the Docker Compose stack against **Supabase PostgreSQL + pgvector and Supabase Auth** (FastAPI, dashboard nginx, connector, model gateway, agents, lab, detector). The same compose file also includes an optional local PostgreSQL profile for development.
 
 ## 1. Instance and network
 
@@ -25,32 +25,26 @@ docker compose version
 ```bash
 git clone https://github.com/akashpannala/X-AGENT.git
 cd X-AGENT
-
-mkdir -p models/base
-python3 -m venv /tmp/hf
-/tmp/hf/bin/pip install -q -U "huggingface_hub[cli]"
-/tmp/hf/bin/hf download Qwen/Qwen2.5-Coder-1.5B-Instruct \
-  --local-dir models/base/qwen2.5-coder-1.5b-instruct
 ```
 
-Deploy from `main` (or a tag that includes this deployment guide; the `v1.0.0` tag predates the EC2 files). The S2 adapter is already tracked under `models/cyberguardian-s2-export/`. Base model weights are gitignored and must stay on the instance (or an EBS volume).
+The default model gateway runs in honest **stub mode**: no model weights, API keys, or reports are required. The connector uses `CONNECTOR_REVIEWER=http` against `model-api`; the agents and detector also default to stubs. Real weights/backends are added later behind the same env slots and are not committed.
 
-## 4. Secrets
+## 4. Secrets and Supabase
 
 ```bash
 cp deploy/.env.example deploy/.env
 chmod 600 deploy/.env
 ```
 
-Fill every value in `deploy/.env`. Generate strong random values with `openssl rand -hex 32` for:
+Fill locally (never commit or paste into logs):
 
-- `POSTGRES_PASSWORD`
-- `ADMIN_PASSWORD`
-- `SERVICE_TOKEN`
-- `SESSION_SECRET`
-- `SECRET_ENCRYPTION_KEY`
+- `DATABASE_URL` — Supabase Postgres session-pooler URL if the direct host is IPv6-only; URL-encode special characters.
+- `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` (dashboard-safe), `SUPABASE_SECRET_KEY` (API/server only), optional `SUPABASE_JWT_SECRET` for legacy HS256 projects.
+- `ADMIN_EMAIL` — create this user in Supabase Auth with a strong password; the API restricts admin access to that email (or an `admin` role claim).
+- `AUTH_MODE=supabase`.
+- Random `SERVICE_TOKEN`, `SESSION_SECRET`, `SECRET_ENCRYPTION_KEY`. Keep `SECRET_ENCRYPTION_KEY` stable: changing it makes stored repository tokens undecryptable.
 
-Keep `SECRET_ENCRYPTION_KEY` stable: changing it makes stored repository tokens undecryptable.
+For local development without Supabase, use `AUTH_MODE=local`, omit `DATABASE_URL`, and add `--profile local-db` to the compose command; the dashboard falls back to password login when Supabase URL/key are blank.
 
 ## 5. Start the stack
 
@@ -59,13 +53,14 @@ docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.prod.yml up
 docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.prod.yml ps
 ```
 
-Open `http://<elastic-ip>/` and sign in with `ADMIN_PASSWORD`.
+Open `http://<elastic-ip>/` and sign in with the Supabase admin email/password. The API starts by running `alembic upgrade head` against `DATABASE_URL`.
 
 The production override:
 
 - publishes only the dashboard on port 80 (`HTTP_PORT` overrides the host port);
-- removes the localhost `5432` and `18000` port binds so Postgres and the API stay on the internal Docker network (nginx proxies `/api` to `api:8000`);
-- adds restart policies and an API healthcheck.
+- removes host port binds for the API, model gateway, lab, and detector so they stay on the internal Docker network (nginx proxies `/api` to `api:8000`);
+- adds restart policies and an API healthcheck;
+- uses Supabase Postgres by default; the optional `db` service is only under the `local-db` profile.
 
 ## 6. TLS (recommended)
 
@@ -84,13 +79,7 @@ Use HTTPS before connecting real GitHub tokens. Two options:
 
 - Logs: `docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.prod.yml logs -f api connector`
 - Upgrade: `git fetch --tags && git checkout vX.Y.Z`, then re-run the `up -d --build` command. The API runs `alembic upgrade head` on start.
-- Backup:
-
-  ```bash
-  set -a; . deploy/.env; set +a
-  docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.prod.yml \
-    exec -T db pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB" | gzip > "cyberguardian-$(date +%F).sql.gz"
-  ```
-
+- Backup: use Supabase database backups or `pg_dump` against `DATABASE_URL` from a host that can reach it. For the local-db profile, use the compose `db` service with `--profile local-db`.
 - Keep `deploy/.env` out of git and out of images; Compose injects it at runtime.
 - The connector is a single worker per connection; run one connector replica on this host.
+- Skeleton-mode warning: reports remain empty until a real agents backend returns one; the detector stub never auto-bans. Do not present the scaffold as passing S4–S6b exit checks.

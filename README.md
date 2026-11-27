@@ -2,7 +2,9 @@
 
 CyberGuardian is a self-hosted hybrid cybersecurity platform that connects **shift-left code auditing** with **runtime attack detection and AI-assisted, report-only incident investigation**. A shared context-memory layer carries application knowledge from development into runtime investigations.
 
-> **Project status:** CyberGuardian is under active development. The first milestone release, **v1.0.0**, ships the **shift-left stack** (sprints S0–S3) through a dashboard-driven GitHub connector: connect a repository with a bot token, poll open PRs, review with the Qwen2.5-Coder soft-prompt gate, post one comment, set the `cyberguardian/gate` status, and on merge write a snapshot plus journal entry through the API. The runtime detector, report-only agents, and live SOC (S4–S8) come next.
+> **Project status:** CyberGuardian is under active development. Release **v1.0.0** ships the **shift-left stack** (sprints S0–S3) through a dashboard-driven GitHub connector: connect a repository with a bot token, poll open PRs, review with the Qwen2.5-Coder soft-prompt gate, post one comment, set the `cyberguardian/gate` status, and on merge write a snapshot plus journal entry through the API.
+>
+> The current `dev` branch adds an **S4–S6b working skeleton, not sprint-complete results**: Supabase Auth + Postgres/pgvector plumbing, report-only agent worker, context-memory API, lab demo app/traffic generator, window pipeline, LightGBM/Isolation Forest training code, detector worker, dashboard reports/ban/allowlist views, and a three-slot model gateway. **Default model modes are honest stubs:** the reviewer and agent stubs return no finding and no report, the detector stub returns score 0 and never auto-bans, and **no reports are seeded**. Real sprint exit checks, real model/API keys, and real datasets are still required before claiming S4–S6b complete.
 
 ## Architecture
 
@@ -35,10 +37,14 @@ CyberGuardian/
 ├── AGENTS.md              agent rules and sprint roadmap
 ├── README.md              project overview (this file)
 ├── services/
-│   ├── api/               FastAPI, SQLAlchemy, Alembic
-│   ├── dashboard/         React 19 + Vite + TypeScript (Astryx)
-│   ├── agents/            LangGraph report-only agent skeleton
-│   └── shiftleft/         AST extraction, reviewer gate, snapshot writer
+│   ├── api/               FastAPI, SQLAlchemy, Alembic, reports/enforcement/memory routes
+│   ├── dashboard/         React 19 + Vite + TypeScript (Astryx), Supabase Auth
+│   ├── agents/            LangGraph report-only agent worker
+│   ├── connector/         pull-request connector and trigger server
+│   ├── shiftleft/         AST extraction, reviewer gate, snapshot writer
+│   ├── model_api/         pluggable 3-slot model gateway (stub by default)
+│   ├── lab/               Flask demo app, traffic generator, window pipeline
+│   └── detector/          feature/training code, LightGBM + Isolation Forest
 ├── models/                tracked adapters; base weights stay local
 ├── deploy/                Docker Compose and environment template
 ├── tests/                 repository-level checks
@@ -74,16 +80,28 @@ Confirm these with the owner before selecting them.
 
 ## Getting started
 
-To run the stack locally:
+To run the stack with Supabase:
 
-1. Copy `deploy/.env.example` to `deploy/.env` and set local values. Never commit `deploy/.env`.
-2. Run `docker compose -f deploy/docker-compose.yml up -d --build`.
-3. The API answers at `http://127.0.0.1:18000/health`, and the dashboard is at `http://127.0.0.1:5173`.
-4. Sign in with the admin password from `deploy/.env`, then post a test alert through the API with the service token.
+1. Copy `deploy/.env.example` to `deploy/.env`; fill `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `SUPABASE_JWT_SECRET` (if using a legacy HS256 project), `AUTH_MODE=supabase`, and random service/session/encryption secrets. Never commit `deploy/.env`.
+2. Create the admin user in Supabase Auth with the email in `ADMIN_EMAIL` and a strong password. The API verifies Supabase JWTs and restricts admin routes to that email or an `admin` role.
+3. Run `docker compose -f deploy/docker-compose.yml up -d --build`. The API runs `alembic upgrade head` against `DATABASE_URL` on start.
+4. The API answers at `http://127.0.0.1:18000/health`, model gateway at `:18100`, lab app at `:18200`, detector at `:18300`, and the dashboard at `http://127.0.0.1:5173`. Sign in with Supabase email/password.
+
+Local-dev fallback without Supabase: set `AUTH_MODE=local`, omit `DATABASE_URL`, and run `docker compose --profile local-db -f deploy/docker-compose.yml up -d --build`; the dashboard falls back to password login when `SUPABASE_URL` is blank.
+
+Skeleton mode is the default: `MODEL_API_MODE=stub`, `AGENTS_MODE=stub`, `DETECTOR_MODE=stub`. Reports stay empty until a real agents backend returns a report. To train a local detector on lab features:
+
+```bash
+docker compose -f deploy/docker-compose.yml exec lab cyberguardian-lab --suite all
+docker compose -f deploy/docker-compose.yml exec lab cyberguardian-lab-pipeline
+docker compose -f deploy/docker-compose.yml run --rm detector cyberguardian-detector-train --dataset /data/windows.jsonl --output-dir /models/runtime
+```
+
+That training command is only valid once a labelled dataset exists and is split by run; calibration uses validation, and test metrics are descriptive until the sprint exit check is run. Training output under `models/runtime/` is gitignored.
 
 For development without Docker:
 
-- Install `services/api`, `services/agents`, `services/shiftleft`, and `services/connector` with their `dev` extras and run `pytest` in each.
+- Install `services/api`, `services/agents`, `services/connector`, `services/shiftleft`, `services/model_api`, `services/lab`, and `services/detector` with their `dev` extras and run `pytest` in each.
 - Run `npm install` then `npm run build` in `services/dashboard`.
 - Read `AGENTS.md` before starting a sprint.
 
@@ -95,7 +113,7 @@ For a single-host EC2 deployment, use the production override. Only the dashboar
 docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.prod.yml up -d --build
 ```
 
-See `deploy/README.md` for instance sizing, base model download, secrets, TLS, upgrades, and backups.
+See `deploy/README.md` for instance sizing, Supabase configuration, secrets, TLS, upgrades, and backups.
 
 ### Event-driven review (GitHub Action + tunnel)
 
@@ -113,7 +131,7 @@ Set the target repository's `CYBERGUARDIAN_TRIGGER_URL` variable to `https://<tu
 
 The dashboard connects a GitHub repository with a bot-account token (fine-grained PAT: Contents read, Pull requests read/write, Issues write, Commit statuses read/write, Metadata read). Connector runs are triggered by the GitHub Action through `/hooks/trigger` (the legacy polling loop is still available with `--once`):
 
-- Reviews changed Python functions on each open PR with the frozen Qwen soft-prompt and threshold; posts one comment (updated in place) and sets the `cyberguardian/gate` commit status.
+- Reviews changed Python functions on each open PR and applies the frozen threshold gate; posts one comment (updated in place) and sets the `cyberguardian/gate` commit status. In the skeleton, `CONNECTOR_REVIEWER=http` calls the stub model gateway and returns no findings. Set `CONNECTOR_REVIEWER=qwen` with local Qwen base + S2 adapter weights for the real reviewer.
 - Requests changes on blocking security findings or `ruff` quality issues. It never approves, merges, closes, or deletes.
 - On merge, re-reads the stored review and writes a snapshot plus journal entry through the API. A merge after a failed gate is recorded as an override.
 
@@ -127,6 +145,18 @@ Local commands (from a checkout, after `pip install -e services/shiftleft`):
 
 ## Project progress
 
-S0 foundations, S1 data, S2 adapter export, and S3 shift-left are complete; milestone release `v1.0.0` packages the shift-left stack only. S3 runs through the dashboard connector: repository connection, polling review, one PR comment, gate status, and on-merge snapshot plus journal entry through the API. Runtime detection (S4 onward) is next.
+S0 foundations, S1 data, S2 adapter export, and S3 shift-left are complete; milestone release `v1.0.0` packages the shift-left stack only. S3 runs through the dashboard connector: repository connection, polling review, one PR comment, gate status, and on-merge snapshot plus journal entry through the API.
+
+The `dev` skeleton adds plumbing for S4–S6b but does not claim their exit checks:
+
+- Supabase Auth verification in FastAPI (with local test fallback), dashboard Supabase sign-in and token handling.
+- API tables/routes for reports, agent runs, allowlist, bans, enforcement decisions (allowlist and unknown-anomaly guards), KB/semantic search, and memory context.
+- Three model API slots behind `services/model_api`: left-shift review, runtime detector score, and agents report. Stub mode returns no finding/report and never auto-bans.
+- S4 lab demo app, four lab attack generators, run IDs, normalization/reorder/window builders, and run-based split with held-out class.
+- S5 feature extraction, LightGBM + Isolation Forest training with validation-only threshold calibration, detector worker, and API enforcement call.
+- S6 agents worker/graph and S6b memory context retrieval.
+- Dashboard reports, manual ban/revoke, allowlist, and knowledge notes.
+
+Still required for real sprint completion: real labelled dataset runs and S4/E1 checks, calibrated detector artifacts and S5/E2 results, real LLM backends and S6/E3 measurements, S6b/E4 scenarios, S7 hardening, S8 paper/demo, and real Supabase migration/connection verification. No seeded reports and no fabricated evaluation results.
 
 See `AGENTS.md` for the sprint roadmap.

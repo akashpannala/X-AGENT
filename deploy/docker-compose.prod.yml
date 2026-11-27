@@ -27,3 +27,21 @@ services:
 
   connector:
     restart: unless-stopped
+
+  model-api:
+    restart: unless-stopped
+    ports: !override []
+
+  agents:
+    restart: unless-stopped
+
+  lab:
+    restart: unless-stopped
+    ports: !override []
+
+  detector:
+    restart: unless-stopped
+    ports: !override []
+
+  detector-worker:
+    restart: unless-stopped
