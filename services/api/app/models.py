@@ -3,21 +3,79 @@ from sqlalchemy import (
     Column,
     DateTime,
     Float,
+    ForeignKey,
     Integer,
     MetaData,
     String,
     Table,
     Text,
+    UniqueConstraint,
 )
 from pgvector.sqlalchemy import Vector
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 
 metadata = MetaData()
 
+projects = Table(
+    "projects",
+    metadata,
+    Column("id", String(64), primary_key=True),
+    Column("owner_id", String(64), nullable=False, index=True),
+    Column("name", String(128), nullable=False),
+    Column("site_url", Text, nullable=True),
+    Column("vercel_project_id", String(128), nullable=True),
+    Column("vercel_team_id", String(128), nullable=True),
+    Column("vercel_token_ciphertext", Text, nullable=True),
+    Column("vercel_token_hint", String(16), nullable=True),
+    Column("log_retention_days", Integer, nullable=False),
+    Column("telemetry_last_pulled_at", DateTime(timezone=True), nullable=True),
+    Column("telemetry_last_error", Text, nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+
+
+runtime_logs = Table(
+    "runtime_logs",
+    metadata,
+    Column("id", String(64), primary_key=True),
+    Column(
+        "project_id",
+        String(64),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("ts", DateTime(timezone=True), nullable=False),
+    Column("src_ip", String(64), nullable=True),
+    Column("method", String(16), nullable=True),
+    Column("path", Text, nullable=True),
+    Column("query", Text, nullable=True),
+    Column("status", Integer, nullable=True),
+    Column("size", Integer, nullable=True),
+    Column("duration_ms", Float, nullable=True),
+    Column("user_agent", Text, nullable=True),
+    Column("session_id", String(128), nullable=True),
+    Column("app_version", String(128), nullable=True),
+    Column("source", String(32), nullable=False),
+    Column("source_id", String(128), nullable=True),
+    Column("raw", JSONB, nullable=False),
+    Column("received_at", DateTime(timezone=True), nullable=False),
+    Column("expires_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint(
+        "project_id", "source_id", name="uq_runtime_logs_project_source"
+    ),
+)
+
 alerts = Table(
     "alerts",
     metadata,
     Column("id", String(64), primary_key=True),
+    Column(
+        "project_id",
+        String(64),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
     Column("ts", DateTime(timezone=True), nullable=False),
     Column("src_ip", String(64), nullable=False),
     Column("predicted_class", String(64), nullable=False),
@@ -36,7 +94,13 @@ snapshots = Table(
     "snapshots",
     metadata,
     Column("id", String(64), primary_key=True),
-    Column("commit_sha", String(64), nullable=False, unique=True),
+    Column(
+        "project_id",
+        String(64),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("commit_sha", String(64), nullable=False),
     Column("repo", String(256), nullable=True),
     Column("merged_at", DateTime(timezone=True), nullable=True),
     Column("pr_number", Integer, nullable=True),
@@ -46,11 +110,20 @@ snapshots = Table(
     Column("data", JSONB, nullable=False),
     Column("summary", Text, nullable=True),
     Column("summary_trust", String(8), nullable=True),
+    UniqueConstraint(
+        "project_id", "commit_sha", name="uq_snapshots_project_commit"
+    ),
 )
 
 snapshot_diffs = Table(
     "snapshot_diffs",
     metadata,
+    Column(
+        "project_id",
+        String(64),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
     Column("from_sha", String(64), primary_key=True),
     Column("to_sha", String(64), primary_key=True),
     Column("diff", JSONB, nullable=False),
@@ -60,6 +133,12 @@ journal_entries = Table(
     "journal_entries",
     metadata,
     Column("id", String(64), primary_key=True),
+    Column(
+        "project_id",
+        String(64),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
     Column("kind", String(32), nullable=False),
     Column("repo", String(256), nullable=True),
     Column("author", String(128), nullable=True),
@@ -77,6 +156,12 @@ reports = Table(
     "reports",
     metadata,
     Column("id", String(64), primary_key=True),
+    Column(
+        "project_id",
+        String(64),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
     Column("alert_id", String(64), nullable=False),
     Column("hypothesis", Text, nullable=True),
     Column("severity", String(16), nullable=True),
@@ -95,6 +180,12 @@ agent_runs = Table(
     "agent_runs",
     metadata,
     Column("id", String(64), primary_key=True),
+    Column(
+        "project_id",
+        String(64),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
     Column("alert_id", String(64), nullable=False),
     Column("agent", String(64), nullable=False),
     Column("input", JSONB, nullable=True),
@@ -109,6 +200,12 @@ bans = Table(
     "bans",
     metadata,
     Column("id", String(64), primary_key=True),
+    Column(
+        "project_id",
+        String(64),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
     Column("ip", String(64), nullable=False),
     Column("source", String(16), nullable=False),
     Column("reason", Text, nullable=True),
@@ -117,12 +214,23 @@ bans = Table(
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("expires_at", DateTime(timezone=True), nullable=True),
     Column("revoked_at", DateTime(timezone=True), nullable=True),
+    Column("sync_state", String(16), nullable=False),
+    Column("sync_error", Text, nullable=True),
+    Column("vercel_rule_id", String(128), nullable=True),
+    Column("sync_attempted_at", DateTime(timezone=True), nullable=True),
+    Column("synced_at", DateTime(timezone=True), nullable=True),
 )
 
 
 allowlist = Table(
     "allowlist",
     metadata,
+    Column(
+        "project_id",
+        String(64),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
     Column("ip", String(64), primary_key=True),
     Column("note", Text, nullable=True),
 )
@@ -132,6 +240,12 @@ kb_chunks = Table(
     "kb_chunks",
     metadata,
     Column("id", String(64), primary_key=True),
+    Column(
+        "project_id",
+        String(64),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
     Column("source", Text, nullable=False),
     Column("ref_id", String(128), nullable=True),
     Column("title", Text, nullable=True),
@@ -144,6 +258,12 @@ repo_connections = Table(
     "repo_connections",
     metadata,
     Column("id", String(64), primary_key=True),
+    Column(
+        "project_id",
+        String(64),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
     Column("provider", String(32), nullable=False),
     Column("repo", String(256), nullable=False),
     Column("token_ciphertext", Text, nullable=False),
@@ -153,6 +273,7 @@ repo_connections = Table(
     Column("last_polled_at", DateTime(timezone=True), nullable=True),
     Column("last_error", Text, nullable=True),
     Column("created_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("project_id", name="uq_repo_connections_project"),
 )
 
 
@@ -160,6 +281,12 @@ pull_request_reviews = Table(
     "pull_request_reviews",
     metadata,
     Column("id", String(64), primary_key=True),
+    Column(
+        "project_id",
+        String(64),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
     Column("connection_id", String(64), nullable=False),
     Column("repo", String(256), nullable=False),
     Column("pr_number", Integer, nullable=False),
