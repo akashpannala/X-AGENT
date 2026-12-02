@@ -3,7 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
-from ..auth import issue_session_token, require_admin, verify_password
+from ..auth import issue_session_token, require_user, verify_password
 from ..config import Settings, get_settings
 
 router = APIRouter(tags=["auth"])
@@ -42,5 +42,5 @@ def login(
 
 
 @router.get("/me")
-def me(subject: Annotated[str, Depends(require_admin)]) -> dict[str, str]:
+def me(subject: Annotated[str, Depends(require_user)]) -> dict[str, str]:
     return {"subject": subject}

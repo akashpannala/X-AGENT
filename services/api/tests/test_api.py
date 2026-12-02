@@ -85,12 +85,12 @@ def test_login_failure(client: TestClient) -> None:
     assert response.status_code == 401
 
 
-def test_me_requires_admin(client: TestClient) -> None:
+def test_me_requires_user(client: TestClient) -> None:
     assert client.get("/me").status_code == 401
     token = login(client)
     response = client.get("/me", headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 200
-    assert response.json() == {"subject": "admin"}
+    assert response.json() == {"subject": "local-user"}
 
 
 def test_create_alert_requires_service_token(
@@ -123,7 +123,7 @@ def test_create_alert_stores_through_session(
     assert len(fake_session.statements) == 1
 
 
-def test_list_alerts_requires_admin(client: TestClient) -> None:
+def test_list_alerts_requires_user(client: TestClient) -> None:
     assert client.get("/alerts").status_code == 401
 
 
@@ -150,7 +150,7 @@ def test_create_snapshot_stores_snapshot_and_diff(
     assert len(fake_session.statements) == 2
 
 
-def test_get_snapshot_requires_admin(client: TestClient) -> None:
+def test_get_snapshot_requires_user(client: TestClient) -> None:
     assert client.get("/snapshots/abc123").status_code == 401
     assert client.get("/snapshots").status_code == 401
 
@@ -196,5 +196,5 @@ def test_create_journal_entry_with_admin_token(
     assert fake_session.committed is True
 
 
-def test_list_journal_requires_admin(client: TestClient) -> None:
+def test_list_journal_requires_user(client: TestClient) -> None:
     assert client.get("/journal").status_code == 401

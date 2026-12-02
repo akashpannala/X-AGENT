@@ -6,7 +6,7 @@ import jwt
 import pytest
 from fastapi.testclient import TestClient
 
-from app.auth import _is_admin_claims, decode_supabase_token
+from app.auth import decode_supabase_token, require_user
 from app.config import Settings
 from app.memory import hash_embedding
 from app.routes.enforcement import should_auto_ban
@@ -17,7 +17,7 @@ def admin_headers(test_client: TestClient) -> dict[str, str]:
     return {"Authorization": f"Bearer {login(test_client)}"}
 
 
-def test_reports_start_empty_and_require_admin(client: TestClient) -> None:
+def test_reports_start_empty_and_require_user(client: TestClient) -> None:
     assert client.get("/reports").status_code == 401
     response = client.get("/reports", headers=admin_headers(client))
     assert response.status_code == 200
@@ -32,7 +32,7 @@ def test_internal_report_requires_service_token(client: TestClient) -> None:
     assert response.json()["id"]
 
 
-def test_acknowledge_report_requires_admin(client: TestClient) -> None:
+def test_acknowledge_report_requires_user(client: TestClient) -> None:
     assert client.post("/reports/r1/acknowledge").status_code == 401
 
 
@@ -66,12 +66,12 @@ def test_enforcement_decision_never_auto_bans_unknown(
     assert len(fake_session.statements) == 2
 
 
-def test_manual_ban_requires_admin(client: TestClient) -> None:
+def test_manual_ban_requires_user(client: TestClient) -> None:
     payload = {"ip": "198.51.100.9", "reason": "confirmed"}
     assert client.post("/enforcement/bans", json=payload).status_code == 401
 
 
-def test_enforcement_endpoints_require_admin(client: TestClient) -> None:
+def test_enforcement_endpoints_require_user(client: TestClient) -> None:
     for path in ("/enforcement/bans", "/enforcement/allowlist"):
         assert client.get(path).status_code == 401
 
@@ -105,31 +105,20 @@ def test_memory_kb_with_service_token(client: TestClient) -> None:
     assert response.json()["id"]
 
 
-def test_supabase_admin_claims() -> None:
-    settings = Settings(
-        database_url="postgresql+psycopg://x/y",
-        service_token="x",
-        admin_email="admin@example.com",
-    )
-    assert _is_admin_claims({"email": "ADMIN@example.com"}, settings)
-    assert _is_admin_claims({"email": "other@example.com", "app_metadata": {"role": "admin"}}, settings)
-    assert not _is_admin_claims({"email": "other@example.com"}, settings)
-
-
-def test_decode_supabase_token_hs256() -> None:
+def test_supabase_user_claims_are_accepted_without_admin_role() -> None:
     secret = "test-supabase-jwt-secret-with-enough-length"
     settings = Settings(
         database_url="postgresql+psycopg://x/y",
         service_token="x",
+        auth_mode="supabase",
         supabase_url="https://example.supabase.co",
         supabase_jwt_secret=secret,
-        admin_email="admin@example.com",
     )
     now = datetime.now(timezone.utc)
     token = jwt.encode(
         {
             "sub": "user-1",
-            "email": "admin@example.com",
+            "email": "member@example.com",
             "aud": "authenticated",
             "iss": "https://example.supabase.co/auth/v1",
             "iat": now,
@@ -139,8 +128,33 @@ def test_decode_supabase_token_hs256() -> None:
         algorithm="HS256",
     )
     claims = decode_supabase_token(token, settings)
-    assert claims["email"] == "admin@example.com"
-    assert _is_admin_claims(claims, settings)
+    assert claims["sub"] == "user-1"
+    assert require_user(authorization=f"Bearer {token}", settings=settings) == "user-1"
+
+
+def test_decode_supabase_token_hs256() -> None:
+    secret = "test-supabase-jwt-secret-with-enough-length"
+    settings = Settings(
+        database_url="postgresql+psycopg://x/y",
+        service_token="x",
+        supabase_url="https://example.supabase.co",
+        supabase_jwt_secret=secret,
+    )
+    now = datetime.now(timezone.utc)
+    token = jwt.encode(
+        {
+            "sub": "user-1",
+            "email": "member@example.com",
+            "aud": "authenticated",
+            "iss": "https://example.supabase.co/auth/v1",
+            "iat": now,
+            "exp": now + timedelta(hours=1),
+        },
+        secret,
+        algorithm="HS256",
+    )
+    claims = decode_supabase_token(token, settings)
+    assert claims["email"] == "member@example.com"
 
 
 def test_decode_supabase_token_rejects_wrong_secret() -> None:

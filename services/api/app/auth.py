@@ -9,30 +9,39 @@ from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
 from .config import Settings, get_settings
 
-SESSION_SALT = "cyberguardian-admin-session"
+SESSION_SALT = "cyberguardian-user-session"
 
 
 def verify_password(password: str, settings: Settings) -> bool:
-    return bool(settings.admin_password) and hmac.compare_digest(
-        password, settings.admin_password
-    )
+    expected = settings.local_password or settings.admin_password
+    return bool(expected) and hmac.compare_digest(password, expected)
 
 
 def issue_session_token(settings: Settings) -> str:
     serializer = URLSafeTimedSerializer(settings.session_secret, salt=SESSION_SALT)
-    return serializer.dumps({"sub": "admin"})
+    return serializer.dumps({"sub": settings.local_user_id})
 
 
-def _local_admin(
-    authorization: Annotated[str | None, Header()] = None,
-    settings: Settings = Depends(get_settings),
-) -> str:
+def _bearer_token(authorization: str | None) -> str:
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="missing bearer token",
         )
     token = authorization.removeprefix("Bearer ").strip()
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="missing bearer token",
+        )
+    return token
+
+
+def _local_user(
+    authorization: Annotated[str | None, Header()] = None,
+    settings: Settings = Depends(get_settings),
+) -> str:
+    token = _bearer_token(authorization)
     serializer = URLSafeTimedSerializer(settings.session_secret, salt=SESSION_SALT)
     try:
         data = serializer.loads(token, max_age=settings.session_ttl_seconds)
@@ -46,12 +55,12 @@ def _local_admin(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="invalid session",
         ) from exc
-    if data.get("sub") != "admin":
+    if data.get("sub") != settings.local_user_id:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="invalid subject",
         )
-    return "admin"
+    return str(data["sub"])
 
 
 @lru_cache
@@ -59,19 +68,6 @@ def _jwk_client(jwks_url: str):
     import jwt
 
     return jwt.PyJWKClient(jwks_url, cache_keys=True, lifespan=300)
-
-
-def _is_admin_claims(claims: dict, settings: Settings) -> bool:
-    email = str(claims.get("email") or "").strip().lower()
-    if settings.admin_email and email == settings.admin_email.strip().lower():
-        return True
-    app_metadata = claims.get("app_metadata") or {}
-    user_metadata = claims.get("user_metadata") or {}
-    roles = {
-        str(app_metadata.get("role") or "").lower(),
-        str(user_metadata.get("role") or "").lower(),
-    }
-    return "admin" in roles
 
 
 def decode_supabase_token(token: str, settings: Settings) -> dict:
@@ -108,30 +104,21 @@ def decode_supabase_token(token: str, settings: Settings) -> dict:
         ) from exc
 
 
-def require_admin(
+def require_user(
     authorization: Annotated[str | None, Header()] = None,
     settings: Settings = Depends(get_settings),
 ) -> str:
     if settings.auth_mode == "local":
-        return _local_admin(authorization, settings)
-    if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="missing bearer token",
-        )
-    token = authorization.removeprefix("Bearer ").strip()
-    if not token:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="missing bearer token",
-        )
+        return _local_user(authorization, settings)
+    token = _bearer_token(authorization)
     claims = decode_supabase_token(token, settings)
-    if not _is_admin_claims(claims, settings):
+    subject = str(claims.get("sub") or "").strip()
+    if not subject:
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="admin access required",
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="invalid subject",
         )
-    return str(claims.get("email") or claims.get("sub") or "admin")
+    return subject
 
 
 def require_service(
@@ -148,7 +135,7 @@ def require_service(
     return "service"
 
 
-def require_service_or_admin(
+def require_service_or_user(
     authorization: Annotated[str | None, Header()] = None,
     x_service_token: Annotated[str | None, Header()] = None,
     settings: Settings = Depends(get_settings),
@@ -157,4 +144,8 @@ def require_service_or_admin(
         x_service_token, settings.service_token
     ):
         return "service"
-    return require_admin(authorization, settings)
+    return require_user(authorization, settings)
+
+
+require_admin = require_user
+require_service_or_admin = require_service_or_user
