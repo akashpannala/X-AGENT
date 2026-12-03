@@ -13,10 +13,11 @@ from sqlalchemy.orm import Session
 
 from ..auth import require_user
 from ..config import Settings, get_settings
-from ..crypto import encrypt_token, token_hint
+from ..crypto import decrypt_token, encrypt_token, token_hint
 from ..db import get_session
 from ..models import projects, repo_connections
-from .connections import normalize_repo
+from ..scoping import owned_project
+from .connections import normalize_repo, verify_github
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
@@ -123,22 +124,7 @@ def _project_view(
 
 
 def _owned_project(session: Session, project_id: str, owner_id: str) -> dict[str, Any]:
-    row = (
-        session.execute(
-            select(projects).where(
-                projects.c.id == project_id,
-                projects.c.owner_id == owner_id,
-            )
-        )
-        .mappings()
-        .first()
-    )
-    if row is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="project not found",
-        )
-    return dict(row)
+    return owned_project(session, project_id, owner_id)
 
 
 def _project_connection(session: Session, project_id: str) -> dict[str, Any] | None:
@@ -262,6 +248,41 @@ def get_project(
     project = _owned_project(session, project_id, user_id)
     connection = _project_connection(session, project_id)
     return _project_view(project, connection)
+
+
+@router.post("/{project_id}/check-repo")
+def check_project_repo(
+    project_id: str,
+    session: Annotated[Session, Depends(get_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    user_id: Annotated[str, Depends(require_user)],
+) -> dict[str, Any]:
+    _owned_project(session, project_id, user_id)
+    connection = _project_connection(session, project_id)
+    if connection is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="repository connection not found",
+        )
+    error = verify_github(
+        connection["repo"],
+        decrypt_token(connection["token_ciphertext"], settings),
+    )
+    session.execute(
+        repo_connections.update()
+        .where(
+            repo_connections.c.id == connection["id"],
+            repo_connections.c.project_id == project_id,
+        )
+        .values(last_error=error)
+    )
+    session.commit()
+    return {
+        "id": connection["id"],
+        "project_id": project_id,
+        "ok": error is None,
+        "error": error,
+    }
 
 
 @router.patch("/{project_id}")

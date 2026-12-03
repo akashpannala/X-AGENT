@@ -1,3 +1,5 @@
+from hashlib import sha256
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -128,7 +130,11 @@ def test_list_alerts_requires_user(client: TestClient) -> None:
 
 
 def test_create_snapshot_requires_service_token(client: TestClient) -> None:
-    payload = {"commit_sha": "abc123", "data": {"routes": []}}
+    payload = {
+        "project_id": "project-1",
+        "commit_sha": "abc123",
+        "data": {"routes": []},
+    }
     assert client.post("/snapshots", json=payload).status_code == 401
 
 
@@ -136,6 +142,7 @@ def test_create_snapshot_stores_snapshot_and_diff(
     client: TestClient, fake_session: FakeSession
 ) -> None:
     payload = {
+        "project_id": "project-1",
         "commit_sha": "abc123",
         "pr_number": 7,
         "author": "dev",
@@ -145,20 +152,25 @@ def test_create_snapshot_stores_snapshot_and_diff(
     }
     response = client.post("/snapshots", json=payload, headers=SERVICE_HEADERS)
     assert response.status_code == 200
-    assert response.json() == {"id": "abc123", "commit_sha": "abc123"}
+    expected_id = sha256(b"project-1:abc123").hexdigest()[:32]
+    assert response.json() == {"id": expected_id, "commit_sha": "abc123"}
     assert fake_session.committed is True
     assert len(fake_session.statements) == 2
+    assert fake_session.statements[0].compile().params["project_id"] == "project-1"
+    assert fake_session.statements[1].compile().params["project_id"] == "project-1"
 
 
 def test_get_snapshot_requires_user(client: TestClient) -> None:
-    assert client.get("/snapshots/abc123").status_code == 401
-    assert client.get("/snapshots").status_code == 401
+    assert (
+        client.get("/snapshots/abc123?project_id=project-1").status_code == 401
+    )
+    assert client.get("/snapshots?project_id=project-1").status_code == 401
 
 
 def test_create_journal_entry_requires_auth(
     client: TestClient, fake_session: FakeSession
 ) -> None:
-    payload = {"kind": "pr_merge", "body": "merged"}
+    payload = {"project_id": "project-1", "kind": "pr_merge", "body": "merged"}
     assert client.post("/journal", json=payload).status_code == 401
     assert fake_session.statements == []
 
@@ -167,6 +179,7 @@ def test_create_journal_entry_with_service_token(
     client: TestClient, fake_session: FakeSession
 ) -> None:
     payload = {
+        "project_id": "project-1",
         "kind": "pr_merge",
         "author": "dev",
         "pr_number": 7,
@@ -180,15 +193,21 @@ def test_create_journal_entry_with_service_token(
     assert response.status_code == 200
     assert response.json()["id"]
     assert fake_session.committed is True
+    assert fake_session.statements[0].compile().params["project_id"] == "project-1"
 
 
-def test_create_journal_entry_with_admin_token(
+def test_create_journal_entry_with_user_token(
     client: TestClient, fake_session: FakeSession
 ) -> None:
+    fake_session.queue({"id": "project-1", "owner_id": "local-user"})
     token = login(client)
     response = client.post(
         "/journal",
-        json={"kind": "note", "body": "expected traffic"},
+        json={
+            "project_id": "project-1",
+            "kind": "note",
+            "body": "expected traffic",
+        },
         headers={"Authorization": f"Bearer {token}"},
     )
     assert response.status_code == 200
@@ -197,4 +216,4 @@ def test_create_journal_entry_with_admin_token(
 
 
 def test_list_journal_requires_user(client: TestClient) -> None:
-    assert client.get("/journal").status_code == 401
+    assert client.get("/journal?project_id=project-1").status_code == 401

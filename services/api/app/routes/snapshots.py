@@ -1,4 +1,5 @@
 from datetime import datetime
+from hashlib import sha256
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -7,9 +8,10 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
-from ..auth import require_admin, require_service
+from ..auth import require_service, require_user
 from ..db import get_session
 from ..models import snapshot_diffs, snapshots
+from ..scoping import owned_project
 
 router = APIRouter(prefix="/snapshots", tags=["snapshots"])
 
@@ -20,6 +22,7 @@ class DiffIn(BaseModel):
 
 
 class SnapshotIn(BaseModel):
+    project_id: str
     commit_sha: str
     repo: str | None = None
     merged_at: datetime | None = None
@@ -44,11 +47,14 @@ def create_snapshot(
     session: Annotated[Session, Depends(get_session)],
     _service: Annotated[str, Depends(require_service)],
 ) -> SnapshotOut:
-    snapshot_id = body.commit_sha
+    snapshot_id = sha256(
+        f"{body.project_id}:{body.commit_sha}".encode("utf-8")
+    ).hexdigest()[:32]
     statement = (
         pg_insert(snapshots)
         .values(
             id=snapshot_id,
+            project_id=body.project_id,
             commit_sha=body.commit_sha,
             repo=body.repo,
             merged_at=body.merged_at,
@@ -60,19 +66,26 @@ def create_snapshot(
             summary=body.summary,
             summary_trust=body.summary_trust,
         )
-        .on_conflict_do_nothing(index_elements=[snapshots.c.id])
+        .on_conflict_do_nothing(
+            index_elements=[snapshots.c.project_id, snapshots.c.commit_sha]
+        )
     )
     session.execute(statement)
     if body.diff is not None:
         diff_statement = (
             pg_insert(snapshot_diffs)
             .values(
+                project_id=body.project_id,
                 from_sha=body.diff.from_sha,
                 to_sha=body.commit_sha,
                 diff=body.diff.diff,
             )
             .on_conflict_do_nothing(
-                index_elements=[snapshot_diffs.c.from_sha, snapshot_diffs.c.to_sha]
+                index_elements=[
+                    snapshot_diffs.c.project_id,
+                    snapshot_diffs.c.from_sha,
+                    snapshot_diffs.c.to_sha,
+                ]
             )
         )
         session.execute(diff_statement)
@@ -82,10 +95,17 @@ def create_snapshot(
 
 @router.get("")
 def list_snapshots(
+    project_id: str,
     session: Annotated[Session, Depends(get_session)],
-    _admin: Annotated[str, Depends(require_admin)],
+    user_id: Annotated[str, Depends(require_user)],
 ) -> list[dict[str, Any]]:
-    statement = select(snapshots).order_by(snapshots.c.merged_at.desc()).limit(100)
+    owned_project(session, project_id, user_id)
+    statement = (
+        select(snapshots)
+        .where(snapshots.c.project_id == project_id)
+        .order_by(snapshots.c.merged_at.desc())
+        .limit(100)
+    )
     rows = session.execute(statement).mappings().all()
     return [dict(row) for row in rows]
 
@@ -93,10 +113,15 @@ def list_snapshots(
 @router.get("/{commit_sha}")
 def get_snapshot(
     commit_sha: str,
+    project_id: str,
     session: Annotated[Session, Depends(get_session)],
-    _admin: Annotated[str, Depends(require_admin)],
+    user_id: Annotated[str, Depends(require_user)],
 ) -> dict[str, Any]:
-    statement = select(snapshots).where(snapshots.c.commit_sha == commit_sha)
+    owned_project(session, project_id, user_id)
+    statement = select(snapshots).where(
+        snapshots.c.project_id == project_id,
+        snapshots.c.commit_sha == commit_sha,
+    )
     row = session.execute(statement).mappings().first()
     if row is None:
         raise HTTPException(
@@ -105,7 +130,8 @@ def get_snapshot(
         )
     snapshot = dict(row)
     diff_statement = select(snapshot_diffs).where(
-        snapshot_diffs.c.to_sha == commit_sha
+        snapshot_diffs.c.project_id == project_id,
+        snapshot_diffs.c.to_sha == commit_sha,
     )
     diff_row = session.execute(diff_statement).mappings().first()
     snapshot["diff"] = dict(diff_row) if diff_row is not None else None

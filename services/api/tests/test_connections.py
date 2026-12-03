@@ -12,7 +12,7 @@ from test_api import (  # noqa: F401 - pytest fixtures imported for collection
 )
 
 
-def admin_headers(test_client: TestClient) -> dict[str, str]:
+def user_headers(test_client: TestClient) -> dict[str, str]:
     return {"Authorization": f"Bearer {login(test_client)}"}
 
 
@@ -38,83 +38,44 @@ def test_token_round_trip_and_hint() -> None:
     assert token_hint("ghp_secret_value") == "…alue"
 
 
-def test_create_connection_requires_admin(client: TestClient) -> None:
-    response = client.post(
-        "/connections", json={"repo": "owner/name", "token": "ghp_secret"}
-    )
-    assert response.status_code == 401
-
-
-def test_create_connection_encrypts_token(
-    client: TestClient, fake_session: FakeSession
-) -> None:
-    response = client.post(
-        "/connections",
-        json={
-            "repo": "https://github.com/owner/name",
-            "token": "ghp_secret_value",
-        },
-        headers=admin_headers(client),
-    )
-    assert response.status_code == 200
-    body = response.json()
-    assert body["repo"] == "owner/name"
-    assert body["token_hint"] == "…alue"
-    assert "token" not in body
-    assert fake_session.committed is True
-
-
-def test_list_connections_hides_ciphertext(
-    client: TestClient, fake_session: FakeSession
-) -> None:
-    fake_session.queue(
-        {
-            "id": "c1",
-            "repo": "owner/name",
-            "token_ciphertext": "cipher",
-            "token_hint": "…abcd",
-        }
-    )
-    response = client.get("/connections", headers=admin_headers(client))
-    assert response.status_code == 200
-    assert response.json()[0]["repo"] == "owner/name"
-    assert "token_ciphertext" not in response.json()[0]
-
-
-def test_check_connection_reports_ok(
-    client: TestClient, fake_session: FakeSession, monkeypatch
-) -> None:
-    settings = get_settings()
-    fake_session.queue(
-        {
-            "id": "c1",
-            "repo": "owner/name",
-            "token_ciphertext": encrypt_token("ghp_secret", settings),
-        }
-    )
-    monkeypatch.setattr(
-        "app.routes.connections.verify_github", lambda _repo, _token: None
-    )
-    response = client.post("/connections/c1/check", headers=admin_headers(client))
-    assert response.status_code == 200
-    assert response.json()["ok"] is True
-
-
 def test_internal_connections_requires_service(client: TestClient) -> None:
     assert client.get("/internal/connections").status_code == 401
 
 
-def test_internal_connections_returns_ciphertext(
+def test_internal_connections_returns_project_and_ciphertext(
     client: TestClient, fake_session: FakeSession
 ) -> None:
-    fake_session.queue({"id": "c1", "repo": "owner/name", "token_ciphertext": "cipher"})
+    fake_session.queue(
+        {
+            "id": "c1",
+            "project_id": "p1",
+            "repo": "owner/name",
+            "token_ciphertext": "cipher",
+        }
+    )
     response = client.get("/internal/connections", headers=SERVICE_HEADERS)
     assert response.status_code == 200
     assert response.json()[0]["token_ciphertext"] == "cipher"
+    assert response.json()[0]["project_id"] == "p1"
+
+
+def test_internal_polled_is_project_scoped(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    response = client.post(
+        "/internal/connections/c1/polled",
+        json={"project_id": "p1", "error": None},
+        headers=SERVICE_HEADERS,
+    )
+    assert response.status_code == 200
+    params = fake_session.statements[0].compile().params
+    assert "p1" in params.values()
+    assert "c1" in params.values()
 
 
 def test_upsert_review_requires_service(client: TestClient) -> None:
     payload = {
+        "project_id": "p1",
         "connection_id": "c1",
         "repo": "owner/name",
         "pr_number": 1,
@@ -131,6 +92,7 @@ def test_upsert_review_accepts_service(
     client: TestClient, fake_session: FakeSession
 ) -> None:
     payload = {
+        "project_id": "p1",
         "connection_id": "c1",
         "repo": "owner/name",
         "pr_number": 1,
@@ -140,25 +102,94 @@ def test_upsert_review_accepts_service(
         "reviewed_functions": 3,
         "findings": {"failed": True, "blocking": [{"file": "a.py"}]},
     }
+    fake_session.queue({"project_id": "p1"})
     response = client.post(
         "/internal/reviews", json=payload, headers=SERVICE_HEADERS
     )
     assert response.status_code == 200
     assert fake_session.committed is True
+    upsert_params = fake_session.statements[1].compile().params
+    assert upsert_params["project_id"] == "p1"
+
+
+def test_upsert_review_rejects_cross_project_connection(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    payload = {
+        "project_id": "p1",
+        "connection_id": "c1",
+        "repo": "owner/name",
+        "pr_number": 1,
+        "head_sha": "abc",
+        "state": "failure",
+        "severity": "high",
+        "reviewed_functions": 3,
+        "findings": {"failed": True},
+    }
+    fake_session.queue({"project_id": "other-project"})
+    response = client.post(
+        "/internal/reviews", json=payload, headers=SERVICE_HEADERS
+    )
+    assert response.status_code == 404
+    assert fake_session.committed is False
 
 
 def test_internal_review_not_found(client: TestClient) -> None:
     response = client.get(
-        "/internal/reviews?connection_id=c1&pr_number=1", headers=SERVICE_HEADERS
+        "/internal/reviews?project_id=p1&connection_id=c1&pr_number=1",
+        headers=SERVICE_HEADERS,
     )
     assert response.status_code == 404
 
 
-def test_reviews_require_admin(client: TestClient) -> None:
-    assert client.get("/reviews").status_code == 401
-    assert client.get("/reviews/abc").status_code == 401
+def test_internal_review_lookup_is_project_scoped(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    fake_session.queue({"id": "r1", "project_id": "p1"})
+    response = client.get(
+        "/internal/reviews?project_id=p1&connection_id=c1&pr_number=1",
+        headers=SERVICE_HEADERS,
+    )
+    assert response.status_code == 200
+    params = fake_session.statements[0].compile().params
+    assert "p1" in params.values()
 
 
-def test_get_review_not_found(client: TestClient) -> None:
-    response = client.get("/reviews/abc", headers=admin_headers(client))
+def test_reviews_require_user(client: TestClient) -> None:
+    assert client.get("/reviews?project_id=p1").status_code == 401
+    assert client.get("/reviews/abc?project_id=p1").status_code == 401
+
+
+def test_get_review_not_found(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    fake_session.queue({"id": "p1", "owner_id": "local-user"})
+    response = client.get(
+        "/reviews/abc?project_id=p1", headers=user_headers(client)
+    )
     assert response.status_code == 404
+
+
+def test_internal_snapshot_lookup_is_project_scoped(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    fake_session.queue({"id": "s1", "project_id": "p1", "commit_sha": "abc"})
+    response = client.get(
+        "/internal/snapshots/abc?project_id=p1", headers=SERVICE_HEADERS
+    )
+    assert response.status_code == 200
+    params = fake_session.statements[0].compile().params
+    assert "p1" in params.values()
+    assert "abc" in params.values()
+
+
+def test_internal_latest_snapshot_is_project_scoped(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    fake_session.queue({"id": "s1", "project_id": "p1", "commit_sha": "abc"})
+    response = client.get(
+        "/internal/snapshots/latest?project_id=p1", headers=SERVICE_HEADERS
+    )
+    assert response.status_code == 200
+    params = fake_session.statements[0].compile().params
+    assert "p1" in params.values()

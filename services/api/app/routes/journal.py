@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from hashlib import sha256
 from typing import Annotated, Any
 from uuid import uuid4
 
@@ -8,14 +9,16 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
-from ..auth import require_admin, require_service_or_admin
+from ..auth import require_service_or_user, require_user
 from ..db import get_session
 from ..models import journal_entries
+from ..scoping import owned_project
 
 router = APIRouter(prefix="/journal", tags=["journal"])
 
 
 class JournalIn(BaseModel):
+    project_id: str
     journal_id: str | None = None
     kind: str
     repo: str | None = None
@@ -37,14 +40,22 @@ class JournalOut(BaseModel):
 def create_journal_entry(
     body: JournalIn,
     session: Annotated[Session, Depends(get_session)],
-    _writer: Annotated[str, Depends(require_service_or_admin)],
+    writer: Annotated[str, Depends(require_service_or_user)],
 ) -> JournalOut:
-    entry_id = body.journal_id or str(uuid4())
+    if writer != "service":
+        owned_project(session, body.project_id, writer)
+    if body.journal_id:
+        entry_id = sha256(
+            f"{body.project_id}:{body.journal_id}".encode("utf-8")
+        ).hexdigest()[:32]
+    else:
+        entry_id = uuid4().hex
     created_at = body.created_at or datetime.now(timezone.utc)
     statement = (
         pg_insert(journal_entries)
         .values(
             id=entry_id,
+            project_id=body.project_id,
             kind=body.kind,
             repo=body.repo,
             author=body.author,
@@ -65,11 +76,14 @@ def create_journal_entry(
 
 @router.get("")
 def list_journal_entries(
+    project_id: str,
     session: Annotated[Session, Depends(get_session)],
-    _admin: Annotated[str, Depends(require_admin)],
+    user_id: Annotated[str, Depends(require_user)],
 ) -> list[dict[str, Any]]:
+    owned_project(session, project_id, user_id)
     statement = (
         select(journal_entries)
+        .where(journal_entries.c.project_id == project_id)
         .order_by(journal_entries.c.created_at.desc())
         .limit(100)
     )

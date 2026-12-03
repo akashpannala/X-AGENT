@@ -45,27 +45,39 @@ class ApiClient:
     def connections(self) -> list[dict[str, Any]]:
         return self._request("GET", "/internal/connections") or []
 
-    def mark_polled(self, connection_id: str, error: str | None) -> None:
+    def mark_polled(
+        self, project_id: str, connection_id: str, error: str | None
+    ) -> None:
         self._request(
             "POST",
             f"/internal/connections/{connection_id}/polled",
-            {"error": error},
+            {"project_id": project_id, "error": error},
         )
 
-    def get_review(self, connection_id: str, pr_number: int) -> dict[str, Any] | None:
+    def get_review(
+        self, project_id: str, connection_id: str, pr_number: int
+    ) -> dict[str, Any] | None:
         query = urllib.parse.urlencode(
-            {"connection_id": connection_id, "pr_number": pr_number}
+            {
+                "project_id": project_id,
+                "connection_id": connection_id,
+                "pr_number": pr_number,
+            }
         )
         return self._request("GET", f"/internal/reviews?{query}")
 
     def post_review(self, payload: dict[str, Any]) -> None:
         self._request("POST", "/internal/reviews", payload)
 
-    def snapshot_exists(self, commit_sha: str) -> bool:
-        return self._request("GET", f"/internal/snapshots/{commit_sha}") is not None
+    def snapshot_exists(self, project_id: str, commit_sha: str) -> bool:
+        query = urllib.parse.urlencode({"project_id": project_id})
+        return (
+            self._request("GET", f"/internal/snapshots/{commit_sha}?{query}")
+            is not None
+        )
 
-    def latest_snapshot(self, repo: str) -> dict[str, Any] | None:
-        query = urllib.parse.urlencode({"repo": repo})
+    def latest_snapshot(self, project_id: str) -> dict[str, Any] | None:
+        query = urllib.parse.urlencode({"project_id": project_id})
         return self._request("GET", f"/internal/snapshots/latest?{query}")
 
     def post_snapshot(self, payload: dict[str, Any]) -> None:

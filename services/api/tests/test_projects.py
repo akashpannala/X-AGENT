@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from fastapi.testclient import TestClient
 
 from app.config import get_settings
-from app.crypto import decrypt_token
+from app.crypto import decrypt_token, encrypt_token
 from test_api import (  # noqa: F401 - pytest fixtures imported for collection
     FakeSession,
     client,
@@ -274,3 +274,40 @@ def test_patch_project_hides_other_users_projects(
     )
     assert response.status_code == 404
     assert fake_session.committed is False
+
+
+def test_check_project_repo_records_result(
+    client: TestClient, fake_session: FakeSession, monkeypatch
+) -> None:
+    fake_session.queue(project_row())
+    fake_session.queue(
+        connection_row(
+            token_ciphertext=encrypt_token("ghp_secret", get_settings())
+        )
+    )
+    calls: list[tuple[str, str]] = []
+
+    def fake_verify(repo: str, token: str) -> None:
+        calls.append((repo, token))
+        return None
+
+    monkeypatch.setattr("app.routes.projects.verify_github", fake_verify)
+    response = client.post(
+        "/projects/project-1/check-repo", headers=user_headers(client)
+    )
+    assert response.status_code == 200
+    assert response.json()["ok"] is True
+    assert calls == [("owner/name", "ghp_secret")]
+    assert fake_session.committed is True
+    assert len(fake_session.statements) == 3
+
+
+def test_check_project_repo_hides_other_users_projects(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    response = client.post(
+        "/projects/project-1/check-repo", headers=user_headers(client)
+    )
+    assert response.status_code == 404
+    params = fake_session.statements[0].compile().params
+    assert "local-user" in params.values()

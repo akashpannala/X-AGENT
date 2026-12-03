@@ -70,19 +70,19 @@ class FakeApi:
     def connections(self):
         return [self._connection]
 
-    def mark_polled(self, connection_id, error):
-        self.polled.append((connection_id, error))
+    def mark_polled(self, project_id, connection_id, error):
+        self.polled.append((project_id, connection_id, error))
 
-    def get_review(self, _connection_id, _pr_number):
+    def get_review(self, _project_id, _connection_id, _pr_number):
         return self._existing
 
     def post_review(self, payload):
         self.reviews.append(payload)
 
-    def snapshot_exists(self, _commit_sha):
+    def snapshot_exists(self, _project_id, _commit_sha):
         return False
 
-    def latest_snapshot(self, _repo):
+    def latest_snapshot(self, _project_id):
         return self._latest
 
     def post_snapshot(self, payload):
@@ -104,6 +104,7 @@ def _write_repo(tmp_path: Path) -> Path:
 def _connection(repo: str = "owner/name") -> dict:
     return {
         "id": "c1",
+        "project_id": "proj-1",
         "repo": repo,
         "enabled": True,
         "token_ciphertext": "cipher",
@@ -124,6 +125,9 @@ def _settings(tmp_path: Path) -> Settings:
 
 def test_workspace_path_slug() -> None:
     assert workspace_path("/tmp/work", "owner/name") == Path("/tmp/work/owner__name")
+    assert workspace_path("/tmp/work", "owner/name", "proj-1") == Path(
+        "/tmp/work/proj-1/owner__name"
+    )
 
 
 def test_run_ruff_reports_unused_import(tmp_path: Path) -> None:
@@ -162,7 +166,7 @@ def test_force_run_once_bypasses_poll_interval(tmp_path: Path, monkeypatch) -> N
     assert api.polled == []
 
     assert poller.run_once(force=True) == []
-    assert api.polled == [("c1", None)]
+    assert api.polled == [("proj-1", "c1", None)]
 
 
 def test_poller_reviews_open_pull(tmp_path: Path, monkeypatch) -> None:
@@ -195,9 +199,10 @@ def test_poller_reviews_open_pull(tmp_path: Path, monkeypatch) -> None:
     assert github.comments and "cyberguardian-review" in github.comments[0][1]
     assert github.statuses[0][1] == "failure"
     assert github.reviews[0][2] == "REQUEST_CHANGES"
+    assert api.reviews[0]["project_id"] == "proj-1"
     assert api.reviews[0]["state"] == "failure"
     assert api.reviews[0]["severity"] == "high"
-    assert api.polled == [("c1", None)]
+    assert api.polled == [("proj-1", "c1", None)]
 
 
 def test_poller_skips_already_reviewed_head(tmp_path: Path, monkeypatch) -> None:
@@ -252,9 +257,11 @@ def test_poller_records_merge(tmp_path: Path, monkeypatch) -> None:
     ).run_once()
 
     snapshot = api.snapshots[0]
+    assert snapshot["project_id"] == "proj-1"
     assert snapshot["repo"] == "owner/name"
     assert snapshot["override"] is True
     assert snapshot["check_result"] == "failure"
+    assert api.journal[0]["project_id"] == "proj-1"
     assert api.journal[0]["journal_id"] == "deadbeef:pr_merge"
     assert api.journal[1]["kind"] == "override"
 
@@ -284,6 +291,7 @@ def test_merge_payloads_without_review(tmp_path: Path) -> None:
     repo = _write_repo(tmp_path)
     snapshot, journal = build_merge_payloads(
         repo,
+        project_id="proj-1",
         repo="owner/name",
         commit="abc",
         pr_number=1,
@@ -292,7 +300,9 @@ def test_merge_payloads_without_review(tmp_path: Path) -> None:
         gate=None,
         previous=None,
     )
+    assert snapshot["project_id"] == "proj-1"
     assert snapshot["check_result"] == "unknown"
     assert snapshot["override"] is False
+    assert journal[0]["project_id"] == "proj-1"
     assert journal[0]["kind"] == "pr_merge"
     assert "diff" in snapshot

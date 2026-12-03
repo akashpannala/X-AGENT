@@ -9,7 +9,6 @@ from .db import configure
 from .routes import (
     alerts,
     auth,
-    connections,
     enforcement,
     internal,
     journal,
@@ -43,7 +42,6 @@ app.include_router(alerts.router)
 app.include_router(snapshots.router)
 app.include_router(journal.router)
 app.include_router(projects.router)
-app.include_router(connections.router)
 app.include_router(reviews.router)
 app.include_router(reports.router)
 app.include_router(enforcement.router)

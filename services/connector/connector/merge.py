@@ -29,6 +29,7 @@ def snapshot_at(repo: Path, ref: str) -> dict[str, Any] | None:
 def build_merge_payloads(
     repo_path: Path,
     *,
+    project_id: str,
     repo: str,
     commit: str,
     pr_number: int | None,
@@ -53,6 +54,7 @@ def build_merge_payloads(
         "override": override,
     }
     snapshot: dict[str, Any] = {
+        "project_id": project_id,
         "commit_sha": commit,
         "repo": repo,
         "merged_at": datetime.now(timezone.utc).isoformat(),
@@ -69,6 +71,7 @@ def build_merge_payloads(
 
     journal: list[dict[str, Any]] = [
         {
+            "project_id": project_id,
             "journal_id": f"{commit}:pr_merge",
             "kind": "pr_merge",
             "repo": repo,
@@ -88,6 +91,7 @@ def build_merge_payloads(
     if override:
         journal.append(
             {
+                "project_id": project_id,
                 "journal_id": f"{commit}:override",
                 "kind": "override",
                 "repo": repo,

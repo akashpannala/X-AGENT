@@ -4,23 +4,26 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..auth import require_admin
+from ..auth import require_user
 from ..db import get_session
 from ..models import pull_request_reviews
+from ..scoping import owned_project
 
 router = APIRouter(prefix="/reviews", tags=["reviews"])
 
 
 @router.get("")
 def list_reviews(
+    project_id: str,
     session: Annotated[Session, Depends(get_session)],
-    _admin: Annotated[str, Depends(require_admin)],
+    user_id: Annotated[str, Depends(require_user)],
 ) -> list[dict[str, Any]]:
+    owned_project(session, project_id, user_id)
     rows = (
         session.execute(
-            select(pull_request_reviews).order_by(
-                pull_request_reviews.c.created_at.desc()
-            )
+            select(pull_request_reviews)
+            .where(pull_request_reviews.c.project_id == project_id)
+            .order_by(pull_request_reviews.c.created_at.desc())
         )
         .mappings()
         .all()
@@ -31,13 +34,16 @@ def list_reviews(
 @router.get("/{review_id}")
 def get_review(
     review_id: str,
+    project_id: str,
     session: Annotated[Session, Depends(get_session)],
-    _admin: Annotated[str, Depends(require_admin)],
+    user_id: Annotated[str, Depends(require_user)],
 ) -> dict[str, Any]:
+    owned_project(session, project_id, user_id)
     row = (
         session.execute(
             select(pull_request_reviews).where(
-                pull_request_reviews.c.id == review_id
+                pull_request_reviews.c.project_id == project_id,
+                pull_request_reviews.c.id == review_id,
             )
         )
         .mappings()

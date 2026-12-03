@@ -16,6 +16,7 @@ router = APIRouter(prefix="/internal", tags=["internal"])
 
 
 class ReviewIn(BaseModel):
+    project_id: str
     connection_id: str
     repo: str
     pr_number: int
@@ -28,6 +29,7 @@ class ReviewIn(BaseModel):
 
 
 class PolledIn(BaseModel):
+    project_id: str
     error: str | None = None
 
 
@@ -66,7 +68,10 @@ def internal_polled(
 ) -> dict[str, str]:
     session.execute(
         repo_connections.update()
-        .where(repo_connections.c.id == connection_id)
+        .where(
+            repo_connections.c.id == connection_id,
+            repo_connections.c.project_id == body.project_id,
+        )
         .values(last_polled_at=datetime.now(timezone.utc), last_error=body.error)
     )
     session.commit()
@@ -79,10 +84,25 @@ def upsert_review(
     session: Annotated[Session, Depends(get_session)],
     _service: Annotated[str, Depends(require_service)],
 ) -> dict[str, str]:
+    connection = (
+        session.execute(
+            select(repo_connections.c.project_id).where(
+                repo_connections.c.id == body.connection_id
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if connection is None or connection["project_id"] != body.project_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="connection not found",
+        )
     statement = (
         pg_insert(pull_request_reviews)
         .values(
             id=uuid4().hex,
+            project_id=body.project_id,
             connection_id=body.connection_id,
             repo=body.repo,
             pr_number=body.pr_number,
@@ -101,6 +121,7 @@ def upsert_review(
                 pull_request_reviews.c.head_sha,
             ],
             set_={
+                "project_id": body.project_id,
                 "state": body.state,
                 "severity": body.severity,
                 "reviewed_functions": body.reviewed_functions,
@@ -120,11 +141,13 @@ def internal_get_review(
     _service: Annotated[str, Depends(require_service)],
     connection_id: str = Query(...),
     pr_number: int = Query(...),
+    project_id: str = Query(...),
 ) -> dict[str, Any]:
     row = (
         session.execute(
             select(pull_request_reviews)
             .where(
+                pull_request_reviews.c.project_id == project_id,
                 pull_request_reviews.c.connection_id == connection_id,
                 pull_request_reviews.c.pr_number == pr_number,
             )
@@ -142,12 +165,12 @@ def internal_get_review(
 def internal_latest_snapshot(
     session: Annotated[Session, Depends(get_session)],
     _service: Annotated[str, Depends(require_service)],
-    repo: str = Query(...),
+    project_id: str = Query(...),
 ) -> dict[str, Any]:
     row = (
         session.execute(
             select(snapshots)
-            .where(snapshots.c.repo == repo)
+            .where(snapshots.c.project_id == project_id)
             .order_by(snapshots.c.merged_at.desc())
         )
         .mappings()
@@ -163,10 +186,14 @@ def internal_get_snapshot(
     commit_sha: str,
     session: Annotated[Session, Depends(get_session)],
     _service: Annotated[str, Depends(require_service)],
+    project_id: str = Query(...),
 ) -> dict[str, Any]:
     row = (
         session.execute(
-            select(snapshots).where(snapshots.c.commit_sha == commit_sha)
+            select(snapshots).where(
+                snapshots.c.project_id == project_id,
+                snapshots.c.commit_sha == commit_sha,
+            )
         )
         .mappings()
         .first()

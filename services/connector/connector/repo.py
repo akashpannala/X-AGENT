@@ -5,8 +5,13 @@ import subprocess
 from pathlib import Path
 
 
-def workspace_path(work_dir: str | Path, repo: str) -> Path:
-    return Path(work_dir) / repo.replace("/", "__")
+def workspace_path(
+    work_dir: str | Path, repo: str, project_id: str | None = None
+) -> Path:
+    base = Path(work_dir)
+    if project_id:
+        base = base / project_id
+    return base / repo.replace("/", "__")
 
 
 def _redact(message: str, token: str) -> str:
@@ -40,9 +45,13 @@ def _git(args: list[str], *, token: str, timeout: int, cwd: str | None = None) -
 
 
 def ensure_repo(
-    work_dir: str | Path, repo: str, token: str, timeout: int = 300
+    work_dir: str | Path,
+    repo: str,
+    token: str,
+    timeout: int = 300,
+    project_id: str | None = None,
 ) -> Path:
-    path = workspace_path(work_dir, repo)
+    path = workspace_path(work_dir, repo, project_id)
     if (path / ".git").exists():
         _git(
             [
