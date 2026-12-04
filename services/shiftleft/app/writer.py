@@ -44,8 +44,15 @@ class ApiWriter:
             detail = exc.read().decode("utf-8", errors="replace")
             raise RuntimeError(f"API {path} failed ({exc.code}): {detail}") from exc
 
+    @staticmethod
+    def _require_project(payload: dict[str, Any]) -> None:
+        if not str(payload.get("project_id") or "").strip():
+            raise ValueError("project_id is required in snapshot and journal payloads")
+
     def post_snapshot(self, payload: dict[str, Any]) -> dict[str, Any]:
+        self._require_project(payload)
         return self._post("/snapshots", payload)
 
     def post_journal(self, payload: dict[str, Any]) -> dict[str, Any]:
+        self._require_project(payload)
         return self._post("/journal", payload)

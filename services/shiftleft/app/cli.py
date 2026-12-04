@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import os
 import subprocess
 import sys
 import tarfile
@@ -127,6 +128,7 @@ def _snapshot_at(repo: Path, ref: str) -> dict[str, Any] | None:
 def _journal_payloads(
     current: dict[str, Any],
     *,
+    project_id: str,
     commit: str,
     pr: int | None,
     author: str | None,
@@ -135,6 +137,7 @@ def _journal_payloads(
 ) -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = [
         {
+            "project_id": project_id,
             "kind": "pr_merge",
             "author": author,
             "pr_number": pr,
@@ -152,6 +155,7 @@ def _journal_payloads(
     if override:
         entries.append(
             {
+                "project_id": project_id,
                 "kind": "override",
                 "author": author,
                 "pr_number": pr,
@@ -171,6 +175,7 @@ def _journal_payloads(
 def _assemble(
     repo: Path,
     *,
+    project_id: str,
     commit: str,
     pr: int | None,
     author: str | None,
@@ -180,6 +185,8 @@ def _assemble(
     from_sha: str | None,
     previous: dict[str, Any] | None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
+    if not project_id.strip():
+        raise ValueError("project_id is required")
     current = build_snapshot(repo)
     if previous is None and from_sha:
         previous = _snapshot_at(repo, from_sha)
@@ -193,6 +200,7 @@ def _assemble(
         "override": override,
     }
     snapshot_payload: dict[str, Any] = {
+        "project_id": project_id,
         "commit_sha": commit,
         "merged_at": datetime.now(timezone.utc).isoformat(),
         "pr_number": pr,
@@ -207,6 +215,7 @@ def _assemble(
         snapshot_payload["diff"] = {"from_sha": from_sha, "diff": diff}
     return snapshot_payload, _journal_payloads(
         current,
+        project_id=project_id,
         commit=commit,
         pr=pr,
         author=author,
@@ -240,11 +249,28 @@ def _load_json(path: str | None) -> dict[str, Any] | None:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
+def _project_id(args: argparse.Namespace) -> str:
+    project_id = (
+        getattr(args, "project_id", "") or os.environ.get("CYBERGUARDIAN_PROJECT_ID", "")
+    ).strip()
+    if not project_id:
+        raise ValueError(
+            "project id is required: pass --project-id or set CYBERGUARDIAN_PROJECT_ID"
+        )
+    return project_id
+
+
 def run_snapshot(args: argparse.Namespace) -> int:
     repo = Path(args.repo).resolve()
+    try:
+        project_id = _project_id(args)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
     gate = _load_json(args.findings)
     snapshot_payload, journal_payloads, diff = _assemble(
         repo,
+        project_id=project_id,
         commit=args.commit,
         pr=args.pr,
         author=args.author,
@@ -270,6 +296,11 @@ def run_record(args: argparse.Namespace) -> int:
     """Merge-time writer: resolve the PR review, then snapshot and journal."""
 
     repo = Path(args.repo).resolve()
+    try:
+        project_id = _project_id(args)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
     client = GitHubClient()
     pr = args.pr
     gate: dict[str, Any] | None = _load_json(args.findings)
@@ -284,6 +315,7 @@ def run_record(args: argparse.Namespace) -> int:
     check_result, override = merge_outcome(gate)
     snapshot_payload, journal_payloads, diff = _assemble(
         repo,
+        project_id=project_id,
         commit=args.commit,
         pr=pr,
         author=args.author,
@@ -330,6 +362,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     snapshot = sub.add_parser("snapshot", help="Build and post a merge snapshot")
     snapshot.add_argument("--repo", default=".")
+    snapshot.add_argument("--project-id", default="")
     snapshot.add_argument("--commit", required=True)
     snapshot.add_argument("--pr", type=int, default=None)
     snapshot.add_argument("--author", default=None)
@@ -346,6 +379,7 @@ def build_parser() -> argparse.ArgumentParser:
         "record", help="Resolve the PR review on merge, then snapshot and journal"
     )
     record.add_argument("--repo", default=".")
+    record.add_argument("--project-id", default="")
     record.add_argument("--commit", required=True)
     record.add_argument("--pr", type=int, default=None)
     record.add_argument("--author", default=None)

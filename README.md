@@ -141,7 +141,7 @@ Local commands (from a checkout, after `pip install -e services/shiftleft`):
 
 - `python -m app.cli review --repo . --diff pr.diff --threshold <value> --reviewer qwen --output findings.json`
 - `python -m app.cli report --findings findings.json --pr <number> --sha <head-sha>`
-- `python -m app.cli record --repo . --commit <sha> --from-sha <prev-sha> --author <name> --post`
+- `python -m app.cli record --project-id <project-id> --repo . --commit <sha> --from-sha <prev-sha> --author <name> --post`
 
 ## Project progress
 
