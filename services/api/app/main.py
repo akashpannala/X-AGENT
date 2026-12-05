@@ -13,6 +13,7 @@ from .routes import (
     internal,
     journal,
     memory,
+    observability,
     projects,
     reports,
     reviews,
@@ -42,11 +43,13 @@ app.include_router(alerts.router)
 app.include_router(snapshots.router)
 app.include_router(journal.router)
 app.include_router(projects.router)
+app.include_router(observability.router)
 app.include_router(reviews.router)
 app.include_router(reports.router)
 app.include_router(enforcement.router)
 app.include_router(memory.router)
 app.include_router(internal.router)
+app.include_router(observability.internal_router)
 app.include_router(reports.internal_router)
 app.include_router(enforcement.internal_router)
 

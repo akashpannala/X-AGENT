@@ -23,6 +23,7 @@ class FakeMappings:
 class FakeResult:
     def __init__(self, rows: list[dict]) -> None:
         self._rows = rows
+        self.rowcount = len(rows)
 
     def mappings(self) -> FakeMappings:
         return FakeMappings(self._rows)

@@ -83,6 +83,21 @@ services:
       - api
       - model-api
 
+  collector:
+    build:
+      context: ../services/collector
+    command: ["cyberguardian-collector"]
+    environment:
+      COLLECTOR_API_URL: http://api:8000
+      COLLECTOR_SERVICE_TOKEN: ${SERVICE_TOKEN}
+      COLLECTOR_SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY}
+      COLLECTOR_VERCEL_MODE: ${COLLECTOR_VERCEL_MODE:-stream}
+      COLLECTOR_STREAM_SECONDS: ${COLLECTOR_STREAM_SECONDS:-30}
+      COLLECTOR_HISTORY_LOOKBACK_SECONDS: ${COLLECTOR_HISTORY_LOOKBACK_SECONDS:-300}
+      COLLECTOR_TICK_SECONDS: ${COLLECTOR_TICK_SECONDS:-60}
+    depends_on:
+      - api
+
   agents:
     build:
       context: ../services/agents

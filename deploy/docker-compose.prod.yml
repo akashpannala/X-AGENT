@@ -32,6 +32,9 @@ services:
     restart: unless-stopped
     ports: !override []
 
+  collector:
+    restart: unless-stopped
+
   agents:
     restart: unless-stopped
 

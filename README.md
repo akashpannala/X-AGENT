@@ -41,6 +41,7 @@ CyberGuardian/
 │   ├── dashboard/         React 19 + Vite + TypeScript (Astryx), Supabase Auth
 │   ├── agents/            LangGraph report-only agent worker
 │   ├── connector/         pull-request connector and trigger server
+│   ├── collector/         Vercel runtime log collector
 │   ├── shiftleft/         AST extraction, reviewer gate, snapshot writer
 │   ├── model_api/         pluggable 3-slot model gateway (stub by default)
 │   ├── lab/               Flask demo app, traffic generator, window pipeline
@@ -101,7 +102,7 @@ That training command is only valid once a labelled dataset exists and is split 
 
 For development without Docker:
 
-- Install `services/api`, `services/agents`, `services/connector`, `services/shiftleft`, `services/model_api`, `services/lab`, and `services/detector` with their `dev` extras and run `pytest` in each.
+- Install `services/api`, `services/agents`, `services/connector`, `services/collector`, `services/shiftleft`, `services/model_api`, `services/lab`, and `services/detector` with their `dev` extras and run `pytest` in each.
 - Run `npm install` then `npm run build` in `services/dashboard`.
 - Read `AGENTS.md` before starting a sprint.
 
@@ -152,6 +153,7 @@ The `dev` skeleton adds plumbing for S4–S6b but does not claim their exit chec
 - Supabase Auth verification in FastAPI (with local test fallback), dashboard Supabase sign-in and token handling.
 - API tables/routes for reports, agent runs, allowlist, bans, enforcement decisions (allowlist and unknown-anomaly guards), KB/semantic search, and memory context.
 - Three model API slots behind `services/model_api`: left-shift review, runtime detector score, and agents report. Stub mode returns no finding/report and never auto-bans.
+- Project-scoped Vercel runtime log collector (`services/collector`): streams deployment runtime logs or pulls bounded history, stores normalized request logs through the API with 7-day retention, and exposes owner-scoped log reads. It only stores structured app JSON containing a trusted client IP; configure the Vercel project/team token from the project page.
 - S4 lab demo app, four lab attack generators, run IDs, normalization/reorder/window builders, and run-based split with held-out class.
 - S5 feature extraction, LightGBM + Isolation Forest training with validation-only threshold calibration, detector worker, and API enforcement call.
 - S6 agents worker/graph and S6b memory context retrieval.
