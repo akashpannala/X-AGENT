@@ -90,7 +90,7 @@ To run the stack with Supabase:
 
 Local-dev fallback without Supabase: set `AUTH_MODE=local`, omit `DATABASE_URL`, and run `docker compose --profile local-db -f deploy/docker-compose.yml up -d --build`; the dashboard falls back to password login when `SUPABASE_URL` is blank.
 
-Skeleton mode is the default: `MODEL_API_MODE=stub`, `AGENTS_MODE=stub`, `DETECTOR_MODE=stub`. Reports stay empty until a real agents backend returns a report. To train a local detector on lab features:
+Skeleton mode is the default: `MODEL_API_MODE=stub`, `AGENTS_MODE=stub`, `DETECTOR_MODE=stub`. Reports stay empty until a real agents backend returns a report. For the optional AI Studio provider, set `MODEL_API_MODE=ai_studio`, `MODEL_API_AI_STUDIO_API_KEY`, `MODEL_API_LEFT_SHIFT_MODEL`, and `MODEL_API_AGENTS_MODEL` locally; no key or model ID is guessed, and detector scoring remains a stub. To train a local detector on lab features:
 
 ```bash
 docker compose -f deploy/docker-compose.yml exec lab cyberguardian-lab --suite all
