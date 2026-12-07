@@ -4,19 +4,32 @@ import json
 import os
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
 from .scorer import load_scorer
+from .windows import build_live_windows
 
 
-def _post(url: str, token: str, payload: dict[str, Any], timeout: float = 15.0) -> Any:
+def _request(
+    url: str,
+    token: str,
+    payload: dict[str, Any] | None = None,
+    timeout: float = 15.0,
+) -> Any:
+    headers = {"X-Service-Token": token}
+    data = None
+    method = "GET"
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(payload).encode("utf-8")
+        method = "POST"
     request = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json", "X-Service-Token": token},
-        method="POST",
+        url, data=data, headers=headers, method=method
     )
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -26,8 +39,27 @@ def _post(url: str, token: str, payload: dict[str, Any], timeout: float = 15.0) 
         raise RuntimeError(f"API call failed ({exc.code}): {detail}") from exc
 
 
+def _post(url: str, token: str, payload: dict[str, Any], timeout: float = 15.0) -> Any:
+    return _request(url, token, payload, timeout=timeout)
+
+
+def _get(url: str, token: str, timeout: float = 15.0) -> Any:
+    return _request(url, token, None, timeout=timeout)
+
+
+def alert_id_for(row: dict[str, Any]) -> str:
+    key = (
+        f"{row.get('project_id', '')}:{row.get('src_ip', '')}:"
+        f"{row.get('ts', '')}:{row.get('window_seconds', '')}"
+    )
+    return sha256(key.encode("utf-8")).hexdigest()[:32]
+
+
 def alert_payload(alert: dict[str, Any]) -> dict[str, Any]:
     return {
+        "project_id": alert.get("project_id", ""),
+        "alert_id": alert_id_for(alert),
+        "ts": alert.get("ts"),
         "src_ip": alert.get("src_ip", ""),
         "predicted_class": alert.get("predicted_class", "unknown"),
         "confidence": float(alert.get("score", 0.0)),
@@ -47,37 +79,55 @@ def process_window(
     api_url: str,
     service_token: str,
 ) -> dict[str, Any] | None:
+    project_id = str(row.get("project_id") or "")
+    if not project_id:
+        raise ValueError("detector window is missing project_id")
     scored = scorer.score(row)
     attack = scored.get("predicted_class") not in {"benign", "unknown", "unknown_anomaly"}
     if not attack:
         return None
+    window_keys = (
+        "window_seconds",
+        "requests",
+        "rate",
+        "4xx_share",
+        "failed_logins",
+        "distinct_paths",
+        "sensitive_paths",
+    )
     alert = {
         **row,
         **scored,
+        "project_id": project_id,
         "score": scored.get("score", 0.0),
-        "window": {key: row.get(key) for key in ("window_seconds", "requests", "rate", "4xx_share", "failed_logins", "distinct_paths", "sensitive_paths")},
+        "window": {key: row.get(key) for key in window_keys},
     }
-    alert_id = None
     response = _post(f"{api_url.rstrip('/')}/alerts", service_token, alert_payload(alert))
-    if isinstance(response, dict):
-        alert_id = response.get("alert_id")
+    alert_id = response.get("alert_id") if isinstance(response, dict) else None
     decision = _post(
         f"{api_url.rstrip('/')}/internal/enforcement/decision",
         service_token,
         {
+            "project_id": project_id,
             "ip": row.get("src_ip", ""),
             "score": float(scored.get("score", 0.0)),
             "predicted_class": scored.get("predicted_class", "unknown"),
             "alert_id": alert_id,
         },
     )
-    return {"alert_id": alert_id, "score": scored, "enforcement": decision}
+    return {
+        "project_id": project_id,
+        "alert_id": alert_id,
+        "score": scored,
+        "enforcement": decision,
+    }
 
 
 def run_once(
     feature_file: str | Path,
     api_url: str,
     service_token: str | None = None,
+    project_id: str | None = None,
 ) -> list[dict[str, Any]]:
     scorer = load_scorer()
     token = service_token or os.environ.get("SERVICE_TOKEN", "")
@@ -89,6 +139,31 @@ def run_once(
         if not line.strip():
             continue
         row = json.loads(line)
+        if project_id and not row.get("project_id"):
+            row["project_id"] = project_id
+        result = process_window(row, scorer, api_url, token)
+        if result is not None:
+            results.append(result)
+    return results
+
+
+def run_once_from_api(
+    api_url: str,
+    service_token: str | None = None,
+    lookback_seconds: int = 300,
+) -> list[dict[str, Any]]:
+    scorer = load_scorer()
+    token = service_token or os.environ.get("SERVICE_TOKEN", "")
+    since = datetime.now(timezone.utc) - timedelta(seconds=lookback_seconds)
+    query = urllib.parse.urlencode({"since": since.isoformat()})
+    logs = _get(
+        f"{api_url.rstrip('/')}/internal/telemetry/runtime-logs?{query}",
+        token,
+    )
+    if not isinstance(logs, list):
+        return []
+    results: list[dict[str, Any]] = []
+    for row in build_live_windows(logs):
         result = process_window(row, scorer, api_url, token)
         if result is not None:
             results.append(result)
@@ -99,12 +174,18 @@ def main(argv: list[str] | None = None) -> int:
     import sys
 
     args = list(sys.argv[1:] if argv is None else argv)
+    source = os.environ.get("DETECTOR_SOURCE", "api").strip().lower()
     feature_file = os.environ.get("DETECTOR_FEATURE_FILE", "/data/windows.jsonl")
+    project_id = os.environ.get("DETECTOR_PROJECT_ID") or None
     api_url = os.environ.get("DETECTOR_API_URL", "http://api:8000")
     interval = int(os.environ.get("DETECTOR_POLL_SECONDS", "30"))
+    lookback = int(os.environ.get("DETECTOR_LOOKBACK_SECONDS", "300"))
     while True:
         try:
-            run_once(feature_file, api_url)
+            if source == "file":
+                run_once(feature_file, api_url, project_id=project_id)
+            else:
+                run_once_from_api(api_url, lookback_seconds=lookback)
         except Exception as exc:  # noqa: BLE001 - keep the worker alive
             print(f"detector: {exc}", file=sys.stderr, flush=True)
             if "--once" in args:

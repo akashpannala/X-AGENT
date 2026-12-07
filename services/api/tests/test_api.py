@@ -100,6 +100,7 @@ def test_create_alert_requires_service_token(
     client: TestClient, fake_session: FakeSession
 ) -> None:
     payload = {
+        "project_id": "project-1",
         "src_ip": "10.0.0.7",
         "predicted_class": "brute_force",
         "confidence": 0.97,
@@ -111,7 +112,9 @@ def test_create_alert_requires_service_token(
 def test_create_alert_stores_through_session(
     client: TestClient, fake_session: FakeSession
 ) -> None:
+    fake_session.queue({"id": "project-1"})
     payload = {
+        "project_id": "project-1",
         "src_ip": "10.0.0.7",
         "predicted_class": "brute_force",
         "confidence": 0.97,
@@ -123,11 +126,28 @@ def test_create_alert_stores_through_session(
     assert body["status"] == "alert_posted"
     assert body["alert_id"]
     assert fake_session.committed is True
-    assert len(fake_session.statements) == 1
+    assert len(fake_session.statements) == 2
+    insert_params = fake_session.statements[1].compile().params
+    assert insert_params["project_id"] == "project-1"
+    assert insert_params["id"] == body["alert_id"]
+
+
+def test_create_alert_rejects_unknown_project(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    payload = {
+        "project_id": "missing",
+        "src_ip": "10.0.0.7",
+        "predicted_class": "brute_force",
+        "confidence": 0.97,
+    }
+    response = client.post("/alerts", json=payload, headers=SERVICE_HEADERS)
+    assert response.status_code == 404
+    assert fake_session.committed is False
 
 
 def test_list_alerts_requires_user(client: TestClient) -> None:
-    assert client.get("/alerts").status_code == 401
+    assert client.get("/alerts?project_id=project-1").status_code == 401
 
 
 def test_create_snapshot_requires_service_token(client: TestClient) -> None:

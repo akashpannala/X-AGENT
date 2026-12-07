@@ -199,6 +199,28 @@ def update_telemetry_status(
     return {"status": "ok"}
 
 
+@internal_router.get("/runtime-logs")
+def internal_runtime_logs(
+    session: Annotated[Session, Depends(get_session)],
+    _service: Annotated[str, Depends(require_service)],
+    since: datetime | None = None,
+    limit: int = Query(default=5000, ge=1, le=10000),
+) -> list[dict[str, Any]]:
+    statement = select(runtime_logs).where(
+        runtime_logs.c.expires_at > datetime.now(timezone.utc)
+    )
+    if since is not None:
+        statement = statement.where(runtime_logs.c.ts >= _utc(since))
+    rows = (
+        session.execute(
+            statement.order_by(runtime_logs.c.ts.desc()).limit(limit)
+        )
+        .mappings()
+        .all()
+    )
+    return [dict(row) for row in rows]
+
+
 @internal_router.post("/purge")
 def purge_expired_runtime_logs(
     session: Annotated[Session, Depends(get_session)],

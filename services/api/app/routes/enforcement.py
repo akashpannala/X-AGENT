@@ -3,53 +3,68 @@ from typing import Annotated, Any
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
-from ..auth import require_admin, require_service
+from ..auth import require_service, require_user
 from ..config import Settings, get_settings
 from ..db import get_session
-from ..models import allowlist, bans
+from ..models import allowlist, bans, projects
+from ..scoping import owned_project
 
 router = APIRouter(prefix="/enforcement", tags=["enforcement"])
 internal_router = APIRouter(prefix="/internal", tags=["internal"])
 
 
 class AllowlistIn(BaseModel):
+    project_id: str
     ip: str
     note: str | None = None
 
 
 class ManualBanIn(BaseModel):
+    project_id: str
     ip: str
     reason: str | None = None
-    duration_minutes: int = 15
+    duration_minutes: int = Field(default=15, ge=1, le=10080)
 
 
 class EnforcementIn(BaseModel):
+    project_id: str
     ip: str
     score: float
     predicted_class: str = "unknown"
     alert_id: str | None = None
 
 
-def is_allowlisted(session: Session, ip: str) -> bool:
+def is_allowlisted(session: Session, project_id: str, ip: str) -> bool:
     row = (
-        session.execute(select(allowlist.c.ip).where(allowlist.c.ip == ip))
+        session.execute(
+            select(allowlist.c.ip).where(
+                allowlist.c.project_id == project_id,
+                allowlist.c.ip == ip,
+            )
+        )
         .mappings()
         .first()
     )
     return row is not None
 
 
-def active_ban(session: Session, ip: str, now: datetime | None = None) -> dict[str, Any] | None:
+def active_ban(
+    session: Session,
+    project_id: str,
+    ip: str,
+    now: datetime | None = None,
+) -> dict[str, Any] | None:
     now = now or datetime.now(timezone.utc)
     row = (
         session.execute(
             select(bans)
             .where(
+                bans.c.project_id == project_id,
                 bans.c.ip == ip,
                 bans.c.revoked_at.is_(None),
                 bans.c.expires_at > now,
@@ -70,14 +85,36 @@ def should_auto_ban(score: float, predicted_class: str, allowlisted: bool, setti
     return score >= settings.auto_ban_threshold
 
 
+def _project_exists(session: Session, project_id: str) -> None:
+    row = (
+        session.execute(
+            select(projects.c.id).where(projects.c.id == project_id)
+        )
+        .mappings()
+        .first()
+    )
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="project not found"
+        )
+
+
 @router.get("/allowlist")
 def list_allowlist(
+    project_id: str,
     session: Annotated[Session, Depends(get_session)],
-    _admin: Annotated[str, Depends(require_admin)],
+    user_id: Annotated[str, Depends(require_user)],
 ) -> list[dict[str, Any]]:
+    owned_project(session, project_id, user_id)
     return [
         dict(row)
-        for row in session.execute(select(allowlist).order_by(allowlist.c.ip)).mappings().all()
+        for row in session.execute(
+            select(allowlist)
+            .where(allowlist.c.project_id == project_id)
+            .order_by(allowlist.c.ip)
+        )
+        .mappings()
+        .all()
     ]
 
 
@@ -85,38 +122,54 @@ def list_allowlist(
 def add_allowlist(
     body: AllowlistIn,
     session: Annotated[Session, Depends(get_session)],
-    _admin: Annotated[str, Depends(require_admin)],
+    user_id: Annotated[str, Depends(require_user)],
 ) -> dict[str, str]:
+    owned_project(session, body.project_id, user_id)
     statement = (
         pg_insert(allowlist)
-        .values(ip=body.ip, note=body.note)
-        .on_conflict_do_update(index_elements=[allowlist.c.ip], set_={"note": body.note})
+        .values(project_id=body.project_id, ip=body.ip, note=body.note)
+        .on_conflict_do_update(
+            index_elements=[allowlist.c.project_id, allowlist.c.ip],
+            set_={"note": body.note},
+        )
     )
     session.execute(statement)
     session.commit()
-    return {"ip": body.ip, "status": "allowlisted"}
+    return {"project_id": body.project_id, "ip": body.ip, "status": "allowlisted"}
 
 
 @router.delete("/allowlist/{ip}")
 def remove_allowlist(
     ip: str,
+    project_id: str,
     session: Annotated[Session, Depends(get_session)],
-    _admin: Annotated[str, Depends(require_admin)],
+    user_id: Annotated[str, Depends(require_user)],
 ) -> dict[str, str]:
-    session.execute(delete(allowlist).where(allowlist.c.ip == ip))
+    owned_project(session, project_id, user_id)
+    session.execute(
+        delete(allowlist).where(
+            allowlist.c.project_id == project_id,
+            allowlist.c.ip == ip,
+        )
+    )
     session.commit()
-    return {"ip": ip, "status": "removed"}
+    return {"project_id": project_id, "ip": ip, "status": "removed"}
 
 
 @router.get("/bans")
 def list_bans(
+    project_id: str,
     session: Annotated[Session, Depends(get_session)],
-    _admin: Annotated[str, Depends(require_admin)],
+    user_id: Annotated[str, Depends(require_user)],
 ) -> list[dict[str, Any]]:
+    owned_project(session, project_id, user_id)
     return [
         dict(row)
         for row in session.execute(
-            select(bans).order_by(bans.c.created_at.desc()).limit(100)
+            select(bans)
+            .where(bans.c.project_id == project_id)
+            .order_by(bans.c.created_at.desc())
+            .limit(100)
         )
         .mappings()
         .all()
@@ -127,56 +180,87 @@ def list_bans(
 def manual_ban(
     body: ManualBanIn,
     session: Annotated[Session, Depends(get_session)],
-    admin: Annotated[str, Depends(require_admin)],
-) -> dict[str, str]:
+    user_id: Annotated[str, Depends(require_user)],
+) -> dict[str, Any]:
+    owned_project(session, body.project_id, user_id)
     now = datetime.now(timezone.utc)
     ban_id = uuid4().hex
+    expires_at = now + timedelta(minutes=body.duration_minutes)
     session.execute(
         pg_insert(bans).values(
             id=ban_id,
+            project_id=body.project_id,
             ip=body.ip,
             source="manual",
             reason=body.reason,
             alert_id=None,
-            created_by=admin,
+            created_by=user_id,
             created_at=now,
-            expires_at=now + timedelta(minutes=max(1, body.duration_minutes)),
+            expires_at=expires_at,
             revoked_at=None,
+            sync_state="pending",
         )
     )
     session.commit()
-    return {"id": ban_id, "ip": body.ip, "status": "banned"}
+    return {
+        "id": ban_id,
+        "project_id": body.project_id,
+        "ip": body.ip,
+        "status": "banned",
+        "expires_at": expires_at,
+    }
 
 
 @router.post("/bans/{ban_id}/revoke")
 def revoke_ban(
     ban_id: str,
+    project_id: str,
     session: Annotated[Session, Depends(get_session)],
-    admin: Annotated[str, Depends(require_admin)],
+    user_id: Annotated[str, Depends(require_user)],
 ) -> dict[str, str]:
-    now = datetime.now(timezone.utc)
+    owned_project(session, project_id, user_id)
     row = (
-        session.execute(select(bans.c.id).where(bans.c.id == ban_id)).first()
+        session.execute(
+            select(bans.c.id).where(
+                bans.c.id == ban_id,
+                bans.c.project_id == project_id,
+            )
+        )
+        .mappings()
+        .first()
     )
     if row is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ban not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="ban not found"
+        )
     session.execute(
-        bans.update().where(bans.c.id == ban_id).values(revoked_at=now)
+        bans.update()
+        .where(
+            bans.c.id == ban_id,
+            bans.c.project_id == project_id,
+        )
+        .values(revoked_at=datetime.now(timezone.utc), sync_state="pending")
     )
     session.commit()
-    return {"id": ban_id, "status": "revoked"}
+    return {
+        "id": ban_id,
+        "project_id": project_id,
+        "status": "revoked",
+    }
 
 
 @internal_router.get("/enforcement/{ip}")
 def check_enforcement(
     ip: str,
+    project_id: str,
     session: Annotated[Session, Depends(get_session)],
     _service: Annotated[str, Depends(require_service)],
 ) -> dict[str, Any]:
-    banned = active_ban(session, ip)
+    banned = active_ban(session, project_id, ip)
     return {
+        "project_id": project_id,
         "ip": ip,
-        "allowlisted": is_allowlisted(session, ip),
+        "allowlisted": is_allowlisted(session, project_id, ip),
         "banned": banned is not None,
         "ban": banned,
     }
@@ -189,10 +273,12 @@ def enforcement_decision(
     settings: Annotated[Settings, Depends(get_settings)],
     _service: Annotated[str, Depends(require_service)],
 ) -> dict[str, Any]:
-    allowed = is_allowlisted(session, body.ip)
-    existing = active_ban(session, body.ip)
+    _project_exists(session, body.project_id)
+    allowed = is_allowlisted(session, body.project_id, body.ip)
+    existing = active_ban(session, body.project_id, body.ip)
     if existing is not None:
         return {
+            "project_id": body.project_id,
             "ip": body.ip,
             "allowlisted": allowed,
             "banned": True,
@@ -208,6 +294,7 @@ def enforcement_decision(
         session.execute(
             pg_insert(bans).values(
                 id=ban_id,
+                project_id=body.project_id,
                 ip=body.ip,
                 source="auto",
                 reason=f"detector score {body.score:.4f} >= {settings.auto_ban_threshold}",
@@ -216,17 +303,20 @@ def enforcement_decision(
                 created_at=now,
                 expires_at=expires_at,
                 revoked_at=None,
+                sync_state="pending",
             )
         )
         session.commit()
         auto_banned = True
         ban = {
             "id": ban_id,
+            "project_id": body.project_id,
             "ip": body.ip,
             "source": "auto",
             "expires_at": expires_at,
         }
     return {
+        "project_id": body.project_id,
         "ip": body.ip,
         "allowlisted": allowed,
         "banned": ban is not None,

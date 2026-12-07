@@ -50,7 +50,9 @@ def test_auto_ban_guard_rules() -> None:
 def test_enforcement_decision_never_auto_bans_unknown(
     client: TestClient, fake_session: FakeSession
 ) -> None:
+    fake_session.queue({"id": "project-1"})
     payload = {
+        "project_id": "project-1",
         "ip": "198.51.100.8",
         "score": 0.99,
         "predicted_class": "unknown",
@@ -58,21 +60,25 @@ def test_enforcement_decision_never_auto_bans_unknown(
     response = client.post(
         "/internal/enforcement/decision", json=payload, headers=SERVICE_HEADERS
     )
-    # Two reads (allowlist, active ban); no insert and no auto ban.
+    # Project existence plus two reads (allowlist, active ban); no insert.
     assert response.status_code == 200
     body = response.json()
+    assert body["project_id"] == "project-1"
     assert body["auto_banned"] is False
     assert body["banned"] is False
-    assert len(fake_session.statements) == 2
+    assert len(fake_session.statements) == 3
 
 
 def test_manual_ban_requires_user(client: TestClient) -> None:
-    payload = {"ip": "198.51.100.9", "reason": "confirmed"}
+    payload = {"project_id": "project-1", "ip": "198.51.100.9", "reason": "confirmed"}
     assert client.post("/enforcement/bans", json=payload).status_code == 401
 
 
 def test_enforcement_endpoints_require_user(client: TestClient) -> None:
-    for path in ("/enforcement/bans", "/enforcement/allowlist"):
+    for path in (
+        "/enforcement/bans?project_id=project-1",
+        "/enforcement/allowlist?project_id=project-1",
+    ):
         assert client.get(path).status_code == 401
 
 

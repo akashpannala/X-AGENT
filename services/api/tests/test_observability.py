@@ -197,3 +197,31 @@ def test_purge_expired_logs_deletes_only_expired(
     assert "DELETE FROM runtime_logs" in sql
     assert "runtime_logs.expires_at" in sql
     assert fake_session.committed is True
+
+
+def test_internal_runtime_logs_requires_service(client: TestClient) -> None:
+    assert client.get("/internal/telemetry/runtime-logs").status_code == 401
+
+
+def test_internal_runtime_logs_returns_unexpired_project_rows(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    fake_session.queue(
+        {
+            "id": "log-1",
+            "project_id": "project-1",
+            "src_ip": "203.0.113.7",
+            "ts": "2026-12-05T10:00:00Z",
+            "path": "/login",
+            "status": 401,
+        }
+    )
+    response = client.get(
+        "/internal/telemetry/runtime-logs?since=2026-12-05T09:55:00Z",
+        headers=SERVICE_HEADERS,
+    )
+    assert response.status_code == 200
+    assert response.json()[0]["project_id"] == "project-1"
+    sql = str(fake_session.statements[0].compile())
+    assert "runtime_logs.expires_at" in sql
+    assert "runtime_logs.ts" in sql

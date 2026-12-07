@@ -98,7 +98,7 @@ docker compose -f deploy/docker-compose.yml exec lab cyberguardian-lab-pipeline
 docker compose -f deploy/docker-compose.yml run --rm detector cyberguardian-detector-train --dataset /data/windows.jsonl --output-dir /models/runtime
 ```
 
-That training command is only valid once a labelled dataset exists and is split by run; calibration uses validation, and test metrics are descriptive until the sprint exit check is run. Training output under `models/runtime/` is gitignored.
+That training command is only valid once a labelled dataset exists and is split by run; calibration uses validation, and test metrics are descriptive until the sprint exit check is run. Training output under `models/runtime/` is gitignored. After a validated artifact exists, set `DETECTOR_MODE=artifact` to activate scoring. The detector worker defaults to `DETECTOR_SOURCE=api`, pulls unexpired runtime logs from the API, builds project-scoped 10s/60s/300s windows, and posts project-scoped alerts; it remains inert with the stub scorer. To score a lab window file instead, set `DETECTOR_SOURCE=file` and `DETECTOR_PROJECT_ID` to the owning project.
 
 For development without Docker:
 
