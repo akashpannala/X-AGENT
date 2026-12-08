@@ -45,15 +45,19 @@ class ApiClient:
         return self._request("GET", "/internal/reports") or []
 
     def memory_context(self, alert: dict[str, Any]) -> dict[str, Any]:
-        query = urllib.parse.urlencode(
-            {
+        project_id = str(alert.get("project_id") or "")
+        if not project_id:
+            raise ValueError("alert is missing project_id")
+        values = {
+            "project_id": project_id,
+            **{
                 key: alert[key]
                 for key in ("commit_sha", "method", "path")
                 if alert.get(key)
-            }
-        )
-        suffix = f"?{query}" if query else ""
-        return self._request("GET", f"/memory/context{suffix}") or {}
+            },
+        }
+        query = urllib.parse.urlencode(values)
+        return self._request("GET", f"/memory/context?{query}") or {}
 
     def post_report(self, payload: dict[str, Any]) -> Any:
         return self._request("POST", "/internal/reports", payload)

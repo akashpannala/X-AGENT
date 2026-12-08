@@ -146,6 +146,3 @@ def require_service_or_user(
         return "service"
     return require_user(authorization, settings)
 
-
-require_admin = require_user
-require_service_or_admin = require_service_or_user

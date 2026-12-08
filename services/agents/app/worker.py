@@ -29,14 +29,18 @@ def run_once(api: ApiClient, gateway: ModelGateway) -> list[str]:
     graph = build_graph()
     for alert in api.alerts():
         alert_id = str(alert.get("id") or "")
-        if not alert_id or alert_id in existing:
+        project_id = str(alert.get("project_id") or "")
+        if not project_id or not alert_id or alert_id in existing:
             continue
         memory = api.memory_context(alert)
         events = list((alert.get("window") or {}).get("events") or [])
         response = gateway.report(alert, events, memory)
         report = response.get("report") if isinstance(response, dict) else None
         if isinstance(report, dict) and report:
-            payload: dict[str, Any] = {"alert_id": alert_id}
+            payload: dict[str, Any] = {
+                "project_id": project_id,
+                "alert_id": alert_id,
+            }
             for field in REPORT_FIELDS:
                 if field in report:
                     payload[field] = report[field]
@@ -47,6 +51,7 @@ def run_once(api: ApiClient, gateway: ModelGateway) -> list[str]:
         else:
             api.post_agent_run(
                 {
+                    "project_id": project_id,
                     "alert_id": alert_id,
                     "agent": "report_workflow",
                     "input": {"alert_id": alert_id},

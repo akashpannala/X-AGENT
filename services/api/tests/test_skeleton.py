@@ -17,23 +17,64 @@ def admin_headers(test_client: TestClient) -> dict[str, str]:
     return {"Authorization": f"Bearer {login(test_client)}"}
 
 
-def test_reports_start_empty_and_require_user(client: TestClient) -> None:
-    assert client.get("/reports").status_code == 401
-    response = client.get("/reports", headers=admin_headers(client))
+def test_reports_start_empty_and_require_user(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    assert client.get("/reports?project_id=p1").status_code == 401
+    fake_session.queue({"id": "p1", "owner_id": "local-user"})
+    response = client.get("/reports?project_id=p1", headers=admin_headers(client))
     assert response.status_code == 200
     assert response.json() == []
+    sql = str(fake_session.statements[1].compile())
+    assert "reports.project_id" in sql
 
 
-def test_internal_report_requires_service_token(client: TestClient) -> None:
-    payload = {"alert_id": "a1", "hypothesis": "test"}
+def test_internal_report_requires_service_token(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    payload = {"project_id": "p1", "alert_id": "a1", "hypothesis": "test"}
     assert client.post("/internal/reports", json=payload).status_code == 401
+    fake_session.queue({"id": "a1"})
     response = client.post("/internal/reports", json=payload, headers=SERVICE_HEADERS)
     assert response.status_code == 200
     assert response.json()["id"]
+    assert fake_session.committed is True
+    insert_params = fake_session.statements[1].compile().params
+    assert insert_params["project_id"] == "p1"
+    assert insert_params["alert_id"] == "a1"
+
+
+def test_internal_report_rejects_cross_project_alert(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    payload = {"project_id": "p1", "alert_id": "a1", "hypothesis": "test"}
+    response = client.post("/internal/reports", json=payload, headers=SERVICE_HEADERS)
+    assert response.status_code == 404
+    assert fake_session.committed is False
+
+
+def test_internal_agent_run_is_project_scoped(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    payload = {
+        "project_id": "p1",
+        "alert_id": "a1",
+        "agent": "report_workflow",
+        "input": {},
+        "output": {"status": "stub_no_report"},
+    }
+    fake_session.queue({"id": "a1"})
+    response = client.post("/internal/agent-runs", json=payload, headers=SERVICE_HEADERS)
+    assert response.status_code == 200
+    params = fake_session.statements[1].compile().params
+    assert params["project_id"] == "p1"
+    assert params["alert_id"] == "a1"
 
 
 def test_acknowledge_report_requires_user(client: TestClient) -> None:
-    assert client.post("/reports/r1/acknowledge").status_code == 401
+    assert (
+        client.post("/reports/r1/acknowledge?project_id=p1").status_code == 401
+    )
 
 
 def test_auto_ban_guard_rules() -> None:
@@ -92,23 +133,69 @@ def test_hash_embedding_is_deterministic_and_normalized() -> None:
 
 
 def test_memory_kb_requires_auth(client: TestClient) -> None:
-    response = client.post("/memory/kb", json={"text": "note"})
+    response = client.post(
+        "/memory/kb", json={"project_id": "p1", "text": "note"}
+    )
     assert response.status_code == 401
 
 
 def test_memory_search_requires_auth(client: TestClient) -> None:
-    response = client.post("/memory/search", json={"query": "hello"})
+    response = client.post(
+        "/memory/search", json={"project_id": "p1", "query": "hello"}
+    )
     assert response.status_code == 401
 
 
-def test_memory_kb_with_service_token(client: TestClient) -> None:
+def test_memory_kb_with_service_token(
+    client: TestClient, fake_session: FakeSession
+) -> None:
     response = client.post(
         "/memory/kb",
-        json={"source": "note", "title": "note", "text": "expected traffic"},
+        json={
+            "project_id": "p1",
+            "source": "note",
+            "title": "note",
+            "text": "expected traffic",
+        },
         headers=SERVICE_HEADERS,
     )
     assert response.status_code == 200
     assert response.json()["id"]
+    assert fake_session.statements[0].compile().params["project_id"] == "p1"
+
+
+def test_memory_search_is_project_scoped(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    fake_session.queue({"id": "k1", "project_id": "p1"})
+    response = client.post(
+        "/memory/search",
+        json={"project_id": "p1", "query": "login"},
+        headers=SERVICE_HEADERS,
+    )
+    assert response.status_code == 200
+    assert response.json()["project_id"] == "p1"
+    sql = str(fake_session.statements[0].compile())
+    assert "kb_chunks.project_id" in sql
+
+
+def test_memory_context_requires_project_scope(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    response = client.get("/memory/context", headers=SERVICE_HEADERS)
+    assert response.status_code == 422
+    fake_session.queue()
+    fake_session.queue([])
+    response = client.get(
+        "/memory/context?project_id=p1&method=POST&path=/login",
+        headers=SERVICE_HEADERS,
+    )
+    assert response.status_code == 200
+    assert response.json()["project_id"] == "p1"
+    for statement in fake_session.statements:
+        sql = str(statement.compile())
+        if "kb_chunks" in sql or "journal_entries" in sql:
+            assert "project_id" in sql
 
 
 def test_supabase_user_claims_are_accepted_without_admin_role() -> None:

@@ -8,15 +8,17 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
-from ..auth import require_admin, require_service_or_admin
+from ..auth import require_service_or_user, require_user
 from ..db import get_session
 from ..memory import hash_embedding
 from ..models import journal_entries, kb_chunks, snapshots
+from ..scoping import owned_project
 
 router = APIRouter(prefix="/memory", tags=["memory"])
 
 
 class KBIn(BaseModel):
+    project_id: str
     chunk_id: str | None = None
     source: str = "note"
     ref_id: str | None = None
@@ -25,6 +27,7 @@ class KBIn(BaseModel):
 
 
 class SearchIn(BaseModel):
+    project_id: str
     query: str
     limit: int = Field(default=5, ge=1, le=5)
 
@@ -33,13 +36,16 @@ class SearchIn(BaseModel):
 def add_kb_chunk(
     body: KBIn,
     session: Annotated[Session, Depends(get_session)],
-    _writer: Annotated[str, Depends(require_service_or_admin)],
+    writer: Annotated[str, Depends(require_service_or_user)],
 ) -> dict[str, str]:
+    if writer != "service":
+        owned_project(session, body.project_id, writer)
     chunk_id = body.chunk_id or uuid4().hex
     statement = (
         pg_insert(kb_chunks)
         .values(
             id=chunk_id,
+            project_id=body.project_id,
             source=body.source,
             ref_id=body.ref_id,
             title=body.title,
@@ -55,16 +61,22 @@ def add_kb_chunk(
 
 @router.get("/kb")
 def list_kb_chunks(
+    project_id: str,
     session: Annotated[Session, Depends(get_session)],
-    _admin: Annotated[str, Depends(require_admin)],
+    user_id: Annotated[str, Depends(require_user)],
 ) -> list[dict[str, Any]]:
-    statement = select(
-        kb_chunks.c.id,
-        kb_chunks.c.source,
-        kb_chunks.c.ref_id,
-        kb_chunks.c.title,
-        kb_chunks.c.text,
-    ).order_by(kb_chunks.c.id)
+    owned_project(session, project_id, user_id)
+    statement = (
+        select(
+            kb_chunks.c.id,
+            kb_chunks.c.source,
+            kb_chunks.c.ref_id,
+            kb_chunks.c.title,
+            kb_chunks.c.text,
+        )
+        .where(kb_chunks.c.project_id == project_id)
+        .order_by(kb_chunks.c.id)
+    )
     return [dict(row) for row in session.execute(statement).mappings().all()]
 
 
@@ -72,8 +84,10 @@ def list_kb_chunks(
 def search_kb(
     body: SearchIn,
     session: Annotated[Session, Depends(get_session)],
-    _reader: Annotated[str, Depends(require_service_or_admin)],
+    reader: Annotated[str, Depends(require_service_or_user)],
 ) -> dict[str, Any]:
+    if reader != "service":
+        owned_project(session, body.project_id, reader)
     embedding = hash_embedding(body.query)
     distance = kb_chunks.c.embedding.cosine_distance(embedding).label("distance")
     statement = (
@@ -85,26 +99,37 @@ def search_kb(
             kb_chunks.c.text,
             distance,
         )
+        .where(kb_chunks.c.project_id == body.project_id)
         .order_by(distance)
         .limit(body.limit)
     )
     rows = [dict(row) for row in session.execute(statement).mappings().all()]
-    return {"query": body.query, "results": rows}
+    return {
+        "project_id": body.project_id,
+        "query": body.query,
+        "results": rows,
+    }
 
 
 @router.get("/context")
 def memory_context(
+    project_id: str,
     session: Annotated[Session, Depends(get_session)],
-    _reader: Annotated[str, Depends(require_service_or_admin)],
+    reader: Annotated[str, Depends(require_service_or_user)],
     commit_sha: str | None = None,
     method: str | None = None,
     path: str | None = None,
 ) -> dict[str, Any]:
+    if reader != "service":
+        owned_project(session, project_id, reader)
     snapshot = None
     if commit_sha:
         snapshot = (
             session.execute(
-                select(snapshots).where(snapshots.c.commit_sha == commit_sha)
+                select(snapshots).where(
+                    snapshots.c.project_id == project_id,
+                    snapshots.c.commit_sha == commit_sha,
+                )
             )
             .mappings()
             .first()
@@ -114,6 +139,7 @@ def memory_context(
     journal_rows = (
         session.execute(
             select(journal_entries)
+            .where(journal_entries.c.project_id == project_id)
             .order_by(journal_entries.c.created_at.desc())
             .limit(100)
         )
@@ -143,6 +169,7 @@ def memory_context(
                 kb_chunks.c.text,
                 distance,
             )
+            .where(kb_chunks.c.project_id == project_id)
             .order_by(distance)
             .limit(5)
         )
@@ -150,6 +177,7 @@ def memory_context(
         .all()
     )
     return {
+        "project_id": project_id,
         "snapshot": snapshot,
         "journal": journal_matches,
         "notes": [dict(row) for row in kb_rows],

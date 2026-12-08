@@ -39,17 +39,27 @@ class FakeGateway:
 
 
 def test_stub_gateway_creates_no_report() -> None:
-    api = FakeApi([{"id": "a1", "src_ip": "10.0.0.1"}])
+    api = FakeApi([{"id": "a1", "project_id": "p1", "src_ip": "10.0.0.1"}])
     gateway = FakeGateway({"report": None, "status": "stub_no_report", "model": "stub"})
     handled = run_once(api, gateway)  # type: ignore[arg-type]
     assert handled == []
     assert api.reports_posted == []
     assert len(api.agent_runs) == 1
+    assert api.agent_runs[0]["project_id"] == "p1"
     assert api.agent_runs[0]["output"]["status"] == "stub_no_report"
 
 
+def test_alert_without_project_is_skipped() -> None:
+    api = FakeApi([{"id": "a1", "src_ip": "10.0.0.1"}])
+    gateway = FakeGateway({"report": None, "status": "should_not_run"})
+    handled = run_once(api, gateway)  # type: ignore[arg-type]
+    assert handled == []
+    assert gateway.calls == []
+    assert api.agent_runs == []
+
+
 def test_real_style_report_is_created_and_duplicate_alert_skipped() -> None:
-    alert = {"id": "a1", "src_ip": "10.0.0.1"}
+    alert = {"id": "a1", "project_id": "p1", "src_ip": "10.0.0.1"}
     api = FakeApi([alert])
     gateway = FakeGateway(
         {
@@ -65,6 +75,7 @@ def test_real_style_report_is_created_and_duplicate_alert_skipped() -> None:
     )
     handled = run_once(api, gateway)  # type: ignore[arg-type]
     assert handled == ["a1"]
+    assert api.reports_posted[0]["project_id"] == "p1"
     assert api.reports_posted[0]["alert_id"] == "a1"
     assert api.reports_posted[0]["hypothesis"] == "Controlled test hypothesis"
     assert "report_id" not in api.reports_posted[0]
