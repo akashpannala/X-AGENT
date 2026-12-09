@@ -99,6 +99,7 @@ def telemetry_projects(
         session.execute(
             select(
                 projects.c.id,
+                projects.c.site_url,
                 projects.c.vercel_project_id,
                 projects.c.vercel_team_id,
                 projects.c.vercel_token_ciphertext,

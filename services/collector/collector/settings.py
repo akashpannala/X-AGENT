@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     stream_seconds: int = 30
     history_lookback_seconds: int = 300
     max_lines: int = 5000
+    max_ip_blocks: int = 40
 
     tick_seconds: int = 60
 

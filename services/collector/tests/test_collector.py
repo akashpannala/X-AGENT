@@ -116,6 +116,12 @@ class FakeApi:
     def set_status(self, project_id, error):
         self.statuses.append((project_id, error))
 
+    def bans(self, project_id):
+        return []
+
+    def sync_bans(self, project_id, updates):
+        return {"updated": len(updates)}
+
     def purge(self):
         self.purged += 1
         return {"deleted": 0}
@@ -223,3 +229,228 @@ def test_collector_skips_unconfigured_projects() -> None:
     assert api.events == []
     assert api.statuses == []
     assert api.purged == 1
+
+
+class FirewallApi(FakeApi):
+    def __init__(self, bans):
+        super().__init__([])
+        self._bans = bans
+        self.syncs: list[tuple[str, list[dict]]] = []
+
+    def bans(self, project_id):
+        return self._bans
+
+    def sync_bans(self, project_id, updates):
+        self.syncs.append((project_id, updates))
+        return {"updated": len(updates)}
+
+
+class FirewallVercel:
+    def __init__(self, config=None, put_error: Exception | None = None):
+        self.config = config or {
+            "firewallEnabled": True,
+            "rules": [{"id": "rule_keep", "name": "Keep me"}],
+            "ips": [
+                {
+                    "id": "ip_keep",
+                    "ip": "198.51.100.1",
+                    "hostname": "app.example.com",
+                    "action": "challenge",
+                    "notes": "manual rule",
+                }
+            ],
+        }
+        self.put_error = put_error
+        self.get_calls = 0
+        self.put_calls: list[dict] = []
+
+    def get_firewall_config(self, project_id, team_id):
+        self.get_calls += 1
+        return self.config
+
+    def put_firewall_config(self, project_id, team_id, config):
+        if self.put_error:
+            raise self.put_error
+        self.put_calls.append(config)
+        ips = []
+        for index, rule in enumerate(config.get("ips") or []):
+            ips.append({"id": f"ip_new_{index}", **rule})
+        self.config = {**self.config, **config, "ips": ips}
+        return self.config
+
+
+def firewall_project(secret: str) -> dict:
+    project = configured_project(secret)
+    project["site_url"] = "https://app.example.com"
+    return project
+
+
+def ban_row(**overrides: object) -> dict:
+    row: dict[str, object] = {
+        "id": "b1",
+        "project_id": "project-1",
+        "ip": "203.0.113.50",
+        "source": "manual",
+        "expires_at": "2026-12-09T11:00:00+00:00",
+        "revoked_at": None,
+        "created_at": "2026-12-09T10:00:00+00:00",
+        "sync_state": "pending",
+        "vercel_rule_id": None,
+    }
+    row.update(overrides)
+    return row
+
+
+def test_firewall_sync_adds_owned_rule_and_preserves_unrelated() -> None:
+    from collector.firewall import MARKER_PREFIX, sync_project_bans
+
+    now = datetime(2026, 12, 9, 10, 30, tzinfo=timezone.utc)
+    project = firewall_project("secret")
+    api = FirewallApi([ban_row()])
+    vercel = FirewallVercel()
+    errors = sync_project_bans(
+        Settings(secret_encryption_key="secret", max_ip_blocks=10),
+        api,
+        vercel,
+        project,
+        api.bans("project-1"),
+        now=now,
+    )
+    assert errors == []
+    assert len(vercel.put_calls) == 1
+    sent = vercel.put_calls[0]
+    assert sent["firewallEnabled"] is True
+    assert sent["rules"] == [{"id": "rule_keep", "name": "Keep me"}]
+    unrelated, owned = sent["ips"]
+    assert unrelated["id"] == "ip_keep"
+    assert owned == {
+        "hostname": "app.example.com",
+        "ip": "203.0.113.50",
+        "action": "deny",
+        "notes": f"{MARKER_PREFIX}b1",
+    }
+    assert api.syncs[0][0] == "project-1"
+    update = api.syncs[0][1][0]
+    assert update["ban_id"] == "b1"
+    assert update["sync_state"] == "applied"
+    assert update["vercel_rule_id"] == "ip_new_1"
+    assert update["sync_error"] is None
+
+
+def test_firewall_sync_removes_expired_owned_rule() -> None:
+    from collector.firewall import MARKER_PREFIX, sync_project_bans
+
+    now = datetime(2026, 12, 9, 11, 0, tzinfo=timezone.utc)
+    project = firewall_project("secret")
+    api = FirewallApi(
+        [
+            ban_row(
+                sync_state="applied",
+                vercel_rule_id="ip_old",
+                expires_at="2026-12-09T10:59:00+00:00",
+            )
+        ]
+    )
+    vercel = FirewallVercel(
+        config={
+            "firewallEnabled": True,
+            "ips": [
+                {
+                    "id": "ip_keep",
+                    "ip": "198.51.100.1",
+                    "hostname": "app.example.com",
+                    "action": "challenge",
+                    "notes": "manual rule",
+                },
+                {
+                    "id": "ip_old",
+                    "ip": "203.0.113.50",
+                    "hostname": "app.example.com",
+                    "action": "deny",
+                    "notes": f"{MARKER_PREFIX}b1",
+                },
+            ],
+        }
+    )
+    errors = sync_project_bans(
+        Settings(secret_encryption_key="secret"),
+        api,
+        vercel,
+        project,
+        api.bans("project-1"),
+        now=now,
+    )
+    assert errors == []
+    assert [rule["id"] for rule in vercel.put_calls[0]["ips"]] == ["ip_keep"]
+    update = api.syncs[0][1][0]
+    assert update["sync_state"] == "removed"
+    assert update["vercel_rule_id"] is None
+
+
+def test_firewall_sync_never_claims_on_limit_or_api_failure() -> None:
+    from collector.firewall import sync_project_bans
+
+    now = datetime(2026, 12, 9, 10, 30, tzinfo=timezone.utc)
+    project = firewall_project("secret")
+    api = FirewallApi([ban_row()])
+    vercel = FirewallVercel()
+    errors = sync_project_bans(
+        Settings(secret_encryption_key="secret", max_ip_blocks=1),
+        api,
+        vercel,
+        project,
+        api.bans("project-1"),
+        now=now,
+    )
+    assert errors and "limit" in errors[0]
+    assert vercel.put_calls == []
+    assert api.syncs[0][1][0]["sync_state"] == "failed"
+    assert "limit" in api.syncs[0][1][0]["sync_error"]
+
+    api_fail = FirewallApi([ban_row()])
+    failing = FirewallVercel(put_error=RuntimeError("Vercel 400"))
+    errors = sync_project_bans(
+        Settings(secret_encryption_key="secret"),
+        api_fail,
+        failing,
+        project,
+        api_fail.bans("project-1"),
+        now=now,
+    )
+    assert errors and "Vercel 400" in errors[0]
+    assert api_fail.syncs[0][1][0]["sync_state"] == "failed"
+
+
+class BanWorkerVercel(FirewallVercel):
+    def latest_deployment(self, project_id, team_id):
+        return "dpl_1"
+
+    def stream_runtime_logs(self, project_id, deployment_id, team_id):
+        return []
+
+
+def test_collector_worker_runs_firewall_sync() -> None:
+    from collector.worker import Collector
+
+    secret = "shared-secret"
+    now = datetime(2026, 12, 9, 10, 30, tzinfo=timezone.utc)
+    project = firewall_project(secret)
+    api = FirewallApi([ban_row()])
+    api.project_list = [project]
+    api.statuses = []
+    vercel = BanWorkerVercel()
+    errors = Collector(
+        Settings(
+            secret_encryption_key=secret,
+            vercel_mode="stream",
+            stream_seconds=1,
+            max_ip_blocks=10,
+            tick_seconds=1,
+        ),
+        api,
+        vercel_factory=lambda *args, **kwargs: vercel,
+        now=lambda: now,
+    ).run_once()
+    assert errors == []
+    assert len(vercel.put_calls) == 1
+    assert api.syncs[0][1][0]["sync_state"] == "applied"

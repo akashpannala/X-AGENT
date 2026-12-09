@@ -270,3 +270,61 @@ def test_decode_supabase_token_rejects_wrong_secret() -> None:
     )
     with pytest.raises(Exception):
         decode_supabase_token(token, settings)
+
+
+def test_internal_bans_requires_service(client: TestClient) -> None:
+    assert client.get("/internal/enforcement/bans?project_id=p1").status_code == 401
+
+
+def test_internal_bans_is_project_scoped(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    fake_session.queue({"id": "p1"})
+    fake_session.queue({"id": "b1", "project_id": "p1"})
+    response = client.get(
+        "/internal/enforcement/bans?project_id=p1", headers=SERVICE_HEADERS
+    )
+    assert response.status_code == 200
+    assert response.json()[0]["project_id"] == "p1"
+    sql = str(fake_session.statements[1].compile())
+    assert "bans.project_id" in sql
+
+
+def test_internal_ban_sync_updates_only_target_project(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    fake_session.queue({"id": "p1"})
+    fake_session.queue({"id": "b1"})
+    fake_session.queue({"id": "b2"})
+    response = client.post(
+        "/internal/enforcement/bans/sync",
+        json={
+            "project_id": "p1",
+            "updates": [
+                {
+                    "ban_id": "b1",
+                    "sync_state": "applied",
+                    "vercel_rule_id": "ip_1",
+                },
+                {
+                    "ban_id": "b2",
+                    "sync_state": "failed",
+                    "sync_error": "Vercel 403",
+                },
+            ],
+        },
+        headers=SERVICE_HEADERS,
+    )
+    assert response.status_code == 200
+    assert response.json() == {"updated": 2}
+    applied_sql = str(fake_session.statements[1].compile())
+    assert "bans.project_id" in applied_sql
+    assert "bans.id" in applied_sql
+    applied_params = fake_session.statements[1].compile().params
+    assert "p1" in applied_params.values()
+    assert "applied" in applied_params.values()
+    assert "ip_1" in applied_params.values()
+    failed_params = fake_session.statements[2].compile().params
+    assert "failed" in failed_params.values()
+    assert "Vercel 403" in failed_params.values()
+    assert "synced_at" not in failed_params

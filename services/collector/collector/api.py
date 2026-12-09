@@ -61,5 +61,23 @@ class ApiClient:
             {"error": error},
         )
 
+    def bans(self, project_id: str) -> list[dict[str, Any]]:
+        query = urllib.parse.urlencode({"project_id": project_id})
+        return (
+            self._request("GET", f"/internal/enforcement/bans?{query}") or []
+        )
+
+    def sync_bans(
+        self, project_id: str, updates: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        return (
+            self._request(
+                "POST",
+                "/internal/enforcement/bans/sync",
+                {"project_id": project_id, "updates": updates},
+            )
+            or {}
+        )
+
     def purge(self) -> dict[str, Any]:
         return self._request("POST", "/internal/telemetry/purge", {})

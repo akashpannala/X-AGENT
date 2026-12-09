@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta, timezone
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -37,6 +37,18 @@ class EnforcementIn(BaseModel):
     score: float
     predicted_class: str = "unknown"
     alert_id: str | None = None
+
+
+class BanSyncUpdate(BaseModel):
+    ban_id: str
+    sync_state: Literal["pending", "applied", "failed", "removed"]
+    vercel_rule_id: str | None = None
+    sync_error: str | None = None
+
+
+class BanSyncIn(BaseModel):
+    project_id: str
+    updates: list[BanSyncUpdate] = Field(default_factory=list, max_length=1000)
 
 
 def is_allowlisted(session: Session, project_id: str, ip: str) -> bool:
@@ -247,6 +259,56 @@ def revoke_ban(
         "project_id": project_id,
         "status": "revoked",
     }
+
+
+@internal_router.get("/enforcement/bans")
+def internal_bans(
+    project_id: str,
+    session: Annotated[Session, Depends(get_session)],
+    _service: Annotated[str, Depends(require_service)],
+) -> list[dict[str, Any]]:
+    _project_exists(session, project_id)
+    return [
+        dict(row)
+        for row in session.execute(
+            select(bans)
+            .where(bans.c.project_id == project_id)
+            .order_by(bans.c.created_at)
+        )
+        .mappings()
+        .all()
+    ]
+
+
+@internal_router.post("/enforcement/bans/sync")
+def sync_bans(
+    body: BanSyncIn,
+    session: Annotated[Session, Depends(get_session)],
+    _service: Annotated[str, Depends(require_service)],
+) -> dict[str, int]:
+    _project_exists(session, body.project_id)
+    now = datetime.now(timezone.utc)
+    updated = 0
+    for update in body.updates:
+        values: dict[str, Any] = {
+            "sync_state": update.sync_state,
+            "sync_error": update.sync_error,
+            "vercel_rule_id": update.vercel_rule_id,
+            "sync_attempted_at": now,
+        }
+        if update.sync_state in {"applied", "removed"}:
+            values["synced_at"] = now
+        result = session.execute(
+            bans.update()
+            .where(
+                bans.c.id == update.ban_id,
+                bans.c.project_id == body.project_id,
+            )
+            .values(**values)
+        )
+        updated += max(int(getattr(result, "rowcount", 0) or 0), 0)
+    session.commit()
+    return {"updated": updated}
 
 
 @internal_router.get("/enforcement/{ip}")

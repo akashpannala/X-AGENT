@@ -68,6 +68,34 @@ class VercelClient:
         except urllib.error.URLError as exc:
             raise VercelError(f"Vercel {path} failed: {exc.reason}") from exc
 
+
+    def get_firewall_config(
+        self, project_id: str, team_id: str | None
+    ) -> dict[str, Any]:
+        query = _query(
+            {"projectId": project_id, "teamId": team_id or ""}
+        )
+        payload = self._request_json(
+            "GET", f"/v1/security/firewall/config/active?{query}"
+        )
+        return _extract_firewall_config(payload)
+
+    def put_firewall_config(
+        self,
+        project_id: str,
+        team_id: str | None,
+        config: dict[str, Any],
+    ) -> dict[str, Any]:
+        query = _query(
+            {"projectId": project_id, "teamId": team_id or ""}
+        )
+        payload = self._request_json(
+            "PUT",
+            f"/v1/security/firewall/config?{query}",
+            body=config,
+        )
+        return _extract_firewall_config(payload)
+
     def latest_deployment(
         self, project_id: str, team_id: str | None
     ) -> str | None:
@@ -185,3 +213,13 @@ def _extract_events(payload: Any) -> list[dict[str, Any]]:
             if isinstance(value, str):
                 return _extract_events(value)
     return []
+
+
+def _extract_firewall_config(payload: Any) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        return {}
+    for key in ("firewallConfig", "active", "config"):
+        value = payload.get(key)
+        if isinstance(value, dict):
+            return value
+    return payload
