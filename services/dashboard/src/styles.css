@@ -22,6 +22,25 @@ body {
   color: #b42318;
 }
 
+.notice-text {
+  color: #067647;
+}
+
+.project-form input,
+.login-form input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  font: inherit;
+}
+
+.project-form label,
+.login-form label {
+  font-weight: 500;
+}
+
 .login-form label {
   font-weight: 500;
 }

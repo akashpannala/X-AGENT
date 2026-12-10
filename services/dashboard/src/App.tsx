@@ -7,98 +7,92 @@ import { Stack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 
 import {
-  acknowledgeReport,
-  addAllowlist,
-  addConnection,
-  checkConnection,
-  listAlerts,
-  listAllowlist,
-  listBans,
-  listConnections,
-  listJournal,
-  listMemoryChunks,
-  listReports,
-  listReviews,
-  listSnapshots,
+  checkProjectRepo,
+  createProject,
+  listProjects,
   login,
-  manualBan,
-  removeAllowlist,
-  removeConnection,
-  revokeBan,
-  type Alert,
-  type AllowlistEntry,
-  type Ban,
-  type JournalEntry,
-  type MemoryChunk,
-  type PullRequestReview,
-  type RepoConnection,
-  type Report,
-  type Snapshot,
+  updateProject,
+  type Project,
+  type ProjectCreateInput,
+  type ProjectUpdateInput,
 } from "./api";
 import { supabase, supabaseConfigured } from "./supabase";
 
-const TOKEN_KEY = "cyberguardian.admin.token";
+const TOKEN_KEY = "cyberguardian.dashboard.token";
+const LEGACY_TOKEN_KEY = "cyberguardian.admin.token";
+
+interface ProjectFormState {
+  name: string;
+  repo: string;
+  githubToken: string;
+  siteUrl: string;
+  vercelProjectId: string;
+  vercelTeamId: string;
+  vercelToken: string;
+}
+
+const EMPTY_FORM: ProjectFormState = {
+  name: "",
+  repo: "",
+  githubToken: "",
+  siteUrl: "",
+  vercelProjectId: "",
+  vercelTeamId: "",
+  vercelToken: "",
+};
+
+function projectToForm(project: Project): ProjectFormState {
+  return {
+    name: project.name,
+    repo: project.repo ?? "",
+    githubToken: "",
+    siteUrl: project.site_url ?? "",
+    vercelProjectId: project.vercel_project_id ?? "",
+    vercelTeamId: project.vercel_team_id ?? "",
+    vercelToken: "",
+  };
+}
+
+function clean(value: string): string | undefined {
+  const trimmed = value.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+function errorText(caught: unknown): string {
+  return caught instanceof Error ? caught.message : "Unknown error";
+}
 
 export default function App() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [token, setToken] = useState<string | null>(() =>
-    localStorage.getItem(TOKEN_KEY),
+  const [token, setToken] = useState<string | null>(
+    () =>
+      localStorage.getItem(TOKEN_KEY) ??
+      localStorage.getItem(LEGACY_TOKEN_KEY),
   );
-  const [alerts, setAlerts] = useState<Alert[]>([]);
-  const [reports, setReports] = useState<Report[]>([]);
-  const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
-  const [journal, setJournal] = useState<JournalEntry[]>([]);
-  const [connections, setConnections] = useState<RepoConnection[]>([]);
-  const [reviews, setReviews] = useState<PullRequestReview[]>([]);
-  const [bans, setBans] = useState<Ban[]>([]);
-  const [allowlist, setAllowlist] = useState<AllowlistEntry[]>([]);
-  const [memoryChunks, setMemoryChunks] = useState<MemoryChunk[]>([]);
-  const [repoInput, setRepoInput] = useState("");
-  const [repoTokenInput, setRepoTokenInput] = useState("");
-  const [banIp, setBanIp] = useState("");
-  const [banReason, setBanReason] = useState("");
-  const [allowIp, setAllowIp] = useState("");
-  const [allowNote, setAllowNote] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [createForm, setCreateForm] = useState<ProjectFormState>(EMPTY_FORM);
+  const [editForm, setEditForm] = useState<ProjectFormState>(EMPTY_FORM);
+  const [showCreate, setShowCreate] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
-  async function load(tokenToUse: string) {
+  const selectedProject = projects.find((item) => item.id === selectedId) ?? null;
+
+  async function loadProjects(tokenToUse: string) {
     setLoading(true);
     setError(null);
     try {
-      const [
-        nextAlerts,
-        nextReports,
-        nextSnapshots,
-        nextJournal,
-        nextConnections,
-        nextReviews,
-        nextBans,
-        nextAllowlist,
-        nextMemory,
-      ] = await Promise.all([
-        listAlerts(tokenToUse),
-        listReports(tokenToUse),
-        listSnapshots(tokenToUse),
-        listJournal(tokenToUse),
-        listConnections(tokenToUse),
-        listReviews(tokenToUse),
-        listBans(tokenToUse),
-        listAllowlist(tokenToUse),
-        listMemoryChunks(tokenToUse),
-      ]);
-      setAlerts(nextAlerts);
-      setReports(nextReports);
-      setSnapshots(nextSnapshots);
-      setJournal(nextJournal);
-      setConnections(nextConnections);
-      setReviews(nextReviews);
-      setBans(nextBans);
-      setAllowlist(nextAllowlist);
-      setMemoryChunks(nextMemory);
+      const rows = await listProjects(tokenToUse);
+      setProjects(rows);
+      return rows;
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unknown error");
+      setError(errorText(caught));
+      return [];
     } finally {
       setLoading(false);
     }
@@ -106,7 +100,7 @@ export default function App() {
 
   useEffect(() => {
     if (token) {
-      void load(token);
+      void loadProjects(token);
     }
   }, [token]);
 
@@ -116,10 +110,8 @@ export default function App() {
     try {
       let nextToken: string | undefined;
       if (supabaseConfigured && supabase) {
-        const { data, error: authError } = await supabase.auth.signInWithPassword({
-          email,
-          password,
-        });
+        const { data, error: authError } =
+          await supabase.auth.signInWithPassword({ email, password });
         if (authError || !data.session) {
           throw new Error(authError?.message ?? "Supabase sign in failed.");
         }
@@ -128,540 +120,453 @@ export default function App() {
         nextToken = await login(password);
       }
       localStorage.setItem(TOKEN_KEY, nextToken);
+      localStorage.removeItem(LEGACY_TOKEN_KEY);
       setPassword("");
+      setProjects([]);
+      setSelectedId(null);
       setToken(nextToken);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unknown error");
+      setError(errorText(caught));
     }
   }
 
   function signOut() {
     localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(LEGACY_TOKEN_KEY);
     if (supabaseConfigured && supabase) {
       void supabase.auth.signOut();
     }
     setToken(null);
-    setAlerts([]);
-    setReports([]);
-    setSnapshots([]);
-    setJournal([]);
-    setConnections([]);
-    setReviews([]);
-    setBans([]);
-    setAllowlist([]);
-    setMemoryChunks([]);
+    setProjects([]);
+    setSelectedId(null);
+    setShowCreate(false);
+    setEditing(false);
     setError(null);
+    setNotice(null);
   }
 
-  async function onAcknowledge(reportId: string) {
-    if (!token) return;
-    try {
-      await acknowledgeReport(token, reportId);
-      await load(token);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unknown error");
+  function openProject(projectId: string) {
+    const project = projects.find((item) => item.id === projectId);
+    if (project) {
+      setEditForm(projectToForm(project));
     }
-  }
-
-  async function onManualBan(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!token) return;
-    try {
-      await manualBan(token, banIp.trim(), banReason.trim());
-      setBanIp("");
-      setBanReason("");
-      await load(token);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unknown error");
-    }
-  }
-
-  async function onRevokeBan(banId: string) {
-    if (!token) return;
-    try {
-      await revokeBan(token, banId);
-      await load(token);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unknown error");
-    }
-  }
-
-  async function onAddAllowlist(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!token) return;
-    try {
-      await addAllowlist(token, allowIp.trim(), allowNote.trim());
-      setAllowIp("");
-      setAllowNote("");
-      await load(token);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unknown error");
-    }
-  }
-
-  async function onRemoveAllowlist(ip: string) {
-    if (!token) return;
-    try {
-      await removeAllowlist(token, ip);
-      await load(token);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unknown error");
-    }
-  }
-
-  async function onConnect(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!token) return;
+    setSelectedId(projectId);
+    setEditing(false);
     setError(null);
+    setNotice(null);
+  }
+
+  async function onCreateProject(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!token) return;
+    setSaving(true);
+    setError(null);
+    setNotice(null);
     try {
-      await addConnection(token, repoInput.trim(), repoTokenInput.trim());
-      setRepoInput("");
-      setRepoTokenInput("");
-      await load(token);
+      const payload: ProjectCreateInput = {
+        name: createForm.name.trim(),
+        repo: createForm.repo.trim(),
+        github_token: createForm.githubToken.trim(),
+        site_url: clean(createForm.siteUrl),
+        vercel_project_id: clean(createForm.vercelProjectId),
+        vercel_team_id: clean(createForm.vercelTeamId),
+        vercel_token: clean(createForm.vercelToken),
+      };
+      const created = await createProject(token, payload);
+      setCreateForm(EMPTY_FORM);
+      setShowCreate(false);
+      const rows = await loadProjects(token);
+      const next = rows.find((item) => item.id === created.id) ?? created;
+      setEditForm(projectToForm(next));
+      setSelectedId(created.id);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unknown error");
+      setError(errorText(caught));
+    } finally {
+      setSaving(false);
     }
   }
 
-  async function onCheck(connectionId: string) {
-    if (!token) return;
+  async function onSaveProject(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!token || !selectedProject) return;
+    setSaving(true);
+    setError(null);
+    setNotice(null);
     try {
-      const result = await checkConnection(token, connectionId);
+      const payload: ProjectUpdateInput = {
+        name: editForm.name.trim(),
+        repo: editForm.repo.trim(),
+        site_url: editForm.siteUrl.trim() || null,
+        vercel_project_id: editForm.vercelProjectId.trim() || null,
+        vercel_team_id: editForm.vercelTeamId.trim() || null,
+      };
+      const githubToken = clean(editForm.githubToken);
+      if (githubToken) payload.github_token = githubToken;
+      const vercelToken = clean(editForm.vercelToken);
+      if (vercelToken) payload.vercel_token = vercelToken;
+      const updated = await updateProject(token, selectedProject.id, payload);
+      setProjects((rows) =>
+        rows.map((row) => (row.id === updated.id ? updated : row)),
+      );
+      setEditForm(projectToForm(updated));
+      setEditing(false);
+      setNotice("Project saved.");
+    } catch (caught) {
+      setError(errorText(caught));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function onCheckRepo() {
+    if (!token || !selectedProject) return;
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await checkProjectRepo(token, selectedProject.id);
       if (!result.ok) {
-        setError(result.error ?? "Connection check failed.");
+        setError(result.error ?? "Repository check failed.");
+      } else {
+        setNotice("Repository connection is reachable.");
       }
-      await load(token);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unknown error");
+      setError(errorText(caught));
     }
   }
 
-  async function onRemove(connectionId: string) {
-    if (!token) return;
-    try {
-      await removeConnection(token, connectionId);
-      await load(token);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unknown error");
-    }
+  function renderProjectForm(
+    form: ProjectFormState,
+    setForm: (next: ProjectFormState) => void,
+    mode: "create" | "edit",
+  ) {
+    return (
+      <form className="project-form" onSubmit={mode === "create" ? onCreateProject : onSaveProject}>
+        <Stack gap={3}>
+          <Stack gap={1}>
+            <label htmlFor={`${mode}-name`}>Project name</label>
+            <input
+              id={`${mode}-name`}
+              value={form.name}
+              onChange={(event) => setForm({ ...form, name: event.target.value })}
+              placeholder="Demo shop"
+              required
+            />
+          </Stack>
+          <Stack gap={1}>
+            <label htmlFor={`${mode}-repo`}>GitHub repository</label>
+            <input
+              id={`${mode}-repo`}
+              value={form.repo}
+              onChange={(event) => setForm({ ...form, repo: event.target.value })}
+              placeholder="owner/name"
+              required
+            />
+          </Stack>
+          <Stack gap={1}>
+            <label htmlFor={`${mode}-github-token`}>
+              GitHub bot token {mode === "edit" ? "(leave blank to keep)" : ""}
+            </label>
+            <input
+              id={`${mode}-github-token`}
+              type="password"
+              value={form.githubToken}
+              onChange={(event) =>
+                setForm({ ...form, githubToken: event.target.value })
+              }
+              placeholder={mode === "edit" ? "unchanged" : "github_pat_..."}
+              autoComplete="off"
+              required={mode === "create"}
+            />
+          </Stack>
+          <Stack gap={1}>
+            <label htmlFor={`${mode}-site-url`}>Site URL (optional)</label>
+            <input
+              id={`${mode}-site-url`}
+              value={form.siteUrl}
+              onChange={(event) =>
+                setForm({ ...form, siteUrl: event.target.value })
+              }
+              placeholder="https://app.example.com"
+            />
+          </Stack>
+          <Stack gap={1}>
+            <label htmlFor={`${mode}-vercel-project`}>
+              Vercel project ID (optional)
+            </label>
+            <input
+              id={`${mode}-vercel-project`}
+              value={form.vercelProjectId}
+              onChange={(event) =>
+                setForm({ ...form, vercelProjectId: event.target.value })
+              }
+              placeholder="prj_..."
+            />
+          </Stack>
+          <Stack gap={1}>
+            <label htmlFor={`${mode}-vercel-team`}>
+              Vercel team ID (optional)
+            </label>
+            <input
+              id={`${mode}-vercel-team`}
+              value={form.vercelTeamId}
+              onChange={(event) =>
+                setForm({ ...form, vercelTeamId: event.target.value })
+              }
+              placeholder="team_..."
+            />
+          </Stack>
+          <Stack gap={1}>
+            <label htmlFor={`${mode}-vercel-token`}>
+              Vercel token {mode === "edit" ? "(leave blank to keep)" : "(required with Vercel project ID)"}
+            </label>
+            <input
+              id={`${mode}-vercel-token`}
+              type="password"
+              value={form.vercelToken}
+              onChange={(event) =>
+                setForm({ ...form, vercelToken: event.target.value })
+              }
+              placeholder={mode === "edit" ? "unchanged" : "vercel token"}
+              autoComplete="off"
+            />
+          </Stack>
+          <Text color="secondary">
+            Tokens are encrypted at rest, write-only, and never shown again.
+          </Text>
+          <Stack direction="horizontal" gap={2}>
+            <Button
+              type="submit"
+              variant="primary"
+              label={saving ? "Saving..." : mode === "create" ? "Add project" : "Save changes"}
+              isDisabled={saving}
+            />
+            <Button
+              variant="secondary"
+              label="Cancel"
+              onClick={() => {
+                if (mode === "create") {
+                  setShowCreate(false);
+                  setCreateForm(EMPTY_FORM);
+                } else if (selectedProject) {
+                  setEditForm(projectToForm(selectedProject));
+                  setEditing(false);
+                }
+              }}
+            />
+          </Stack>
+        </Stack>
+      </form>
+    );
   }
 
   return (
     <main className="app-shell">
       <Stack gap={4}>
-        <Stack gap={1}>
-          <Heading level={1}>CyberGuardian</Heading>
-          <Text color="secondary">
-            Connected repositories, pull request reviews, alerts, merged code
-            snapshots, and the project journal.
-          </Text>
+        <Stack direction="horizontal" hAlign="between" vAlign="center">
+          <Stack gap={1}>
+            <Heading level={1}>CyberGuardian</Heading>
+            <Text color="secondary">
+              Project workspaces for shift-left reviews, runtime monitoring, reports, and enforcement.
+            </Text>
+          </Stack>
+          {token ? (
+            <Button label="Sign out" variant="secondary" onClick={signOut} />
+          ) : null}
         </Stack>
 
         {error ? <Text className="error-text">{error}</Text> : null}
+        {notice ? <Text className="notice-text">{notice}</Text> : null}
 
-        {token ? (
-          <Stack gap={4}>
-            <Stack direction="horizontal" hAlign="between" vAlign="center">
-              <Heading level={2}>Overview</Heading>
-              <Button label="Sign out" variant="secondary" onClick={signOut} />
-            </Stack>
-            {loading ? <Text>Loading...</Text> : null}
-
-            <Stack gap={2}>
-              <Heading level={3}>Repository connections</Heading>
-              <Card padding={4}>
-                <form onSubmit={onConnect} className="login-form">
-                  <Stack gap={3}>
-                    <Text color="secondary">
-                      Connect a GitHub repository using a bot account token. Reviews
-                      run on the polling interval; the token is encrypted at rest and
-                      never shown again.
-                    </Text>
-                    <label htmlFor="repo">Repository</label>
-                    <input
-                      id="repo"
-                      value={repoInput}
-                      onChange={(event) => setRepoInput(event.target.value)}
-                      placeholder="owner/name"
-                      required
-                    />
-                    <label htmlFor="repo-token">Bot token</label>
-                    <input
-                      id="repo-token"
-                      type="password"
-                      value={repoTokenInput}
-                      onChange={(event) => setRepoTokenInput(event.target.value)}
-                      placeholder="github_pat_..."
-                      autoComplete="off"
-                      required
-                    />
-                    <Button
-                      type="submit"
-                      variant="primary"
-                      label="Connect repository"
-                    />
-                  </Stack>
-                </form>
-              </Card>
-              {!loading && connections.length === 0 ? (
-                <Card padding={4}>
-                  <Text>No repositories connected yet.</Text>
-                </Card>
-              ) : null}
-              {connections.map((connection) => (
-                <Card key={connection.id} padding={4}>
-                  <Stack gap={2}>
-                    <Stack direction="horizontal" hAlign="between" vAlign="center">
-                      <Heading level={4}>{connection.repo}</Heading>
-                      <Badge
-                        variant={connection.enabled ? "neutral" : "error"}
-                        label={connection.enabled ? "Enabled" : "Paused"}
-                      />
-                    </Stack>
-                    <Text color="secondary">
-                      Token {connection.token_hint} · on PR event ·{" "}
-                      {connection.last_polled_at
-                        ? `last triggered ${new Date(connection.last_polled_at).toISOString()}`
-                        : "not triggered yet"}
-                    </Text>
-                    {connection.last_error ? (
-                      <Text className="error-text">{connection.last_error}</Text>
-                    ) : null}
-                    <Stack direction="horizontal" gap={2}>
-                      <Button
-                        variant="secondary"
-                        label="Check"
-                        onClick={() => void onCheck(connection.id)}
-                      />
-                      <Button
-                        variant="secondary"
-                        label="Remove"
-                        onClick={() => void onRemove(connection.id)}
-                      />
-                    </Stack>
-                  </Stack>
-                </Card>
-              ))}
-            </Stack>
-
-            <Stack gap={2}>
-              <Heading level={3}>PR reviews</Heading>
-              {!loading && reviews.length === 0 ? (
-                <Card padding={4}>
-                  <Text>No pull request reviews yet.</Text>
-                </Card>
-              ) : null}
-              {reviews.map((review) => {
-                const blocking = review.findings.blocking ?? [];
-                const quality = review.findings.quality ?? [];
-                return (
-                  <Card key={review.id} padding={4}>
-                    <Stack gap={2}>
-                      <Stack direction="horizontal" hAlign="between" vAlign="center">
-                        <Heading level={4}>
-                          {review.repo} · PR #{review.pr_number}
-                        </Heading>
-                        <Badge
-                          variant={review.state === "failure" ? "error" : "neutral"}
-                          label={`${review.state} · ${review.severity}`}
-                        />
-                      </Stack>
-                      <Text color="secondary">
-                        {review.head_sha.slice(0, 10)} · {review.reviewed_functions}{" "}
-                        functions reviewed · {blocking.length} security,{" "}
-                        {quality.length} quality
-                      </Text>
-                      {review.comment_url ? (
-                        <a href={review.comment_url}>View review comment</a>
-                      ) : null}
-                    </Stack>
-                  </Card>
-                );
-              })}
-            </Stack>
-
-            <Stack gap={2}>
-              <Heading level={3}>Alerts</Heading>
-              {!loading && alerts.length === 0 ? (
-                <Card padding={4}>
-                  <Text>No alerts yet.</Text>
-                </Card>
-              ) : null}
-              {alerts.map((alert) => (
-                <Card key={alert.id} padding={4}>
-                  <Stack gap={2}>
-                    <Stack direction="horizontal" hAlign="between" vAlign="center">
-                      <Heading level={4}>{alert.predicted_class}</Heading>
-                      <Badge
-                        variant={alert.auto_banned ? "error" : "neutral"}
-                        label={alert.auto_banned ? "Auto banned" : "Alert only"}
-                      />
-                    </Stack>
-                    <Text color="secondary">
-                      Source {alert.src_ip} at {new Date(alert.ts).toISOString()}
-                    </Text>
-                    <Text>
-                      Confidence {alert.confidence.toFixed(2)}. Status {alert.status}.
-                    </Text>
-                  </Stack>
-                </Card>
-              ))}
-            </Stack>
-
-            <Stack gap={2}>
-              <Heading level={3}>Reports</Heading>
-              {!loading && reports.length === 0 ? (
-                <Card padding={4}>
-                  <Text>No reports yet. Reports appear only after configured agents return one.</Text>
-                </Card>
-              ) : null}
-              {reports.map((report) => (
-                <Card key={report.id} padding={4}>
-                  <Stack gap={2}>
-                    <Stack direction="horizontal" hAlign="between" vAlign="center">
-                      <Heading level={4}>
-                        {report.severity ?? "unrated"} · {report.alert_id}
-                      </Heading>
-                      <Badge
-                        variant={report.acknowledged_at ? "neutral" : "error"}
-                        label={report.acknowledged_at ? "Acknowledged" : "Open"}
-                      />
-                    </Stack>
-                    {report.hypothesis ? <Text>{report.hypothesis}</Text> : null}
-                    {report.suggested_fix ? (
-                      <Text color="secondary">Fix: {report.suggested_fix}</Text>
-                    ) : null}
-                    {!report.acknowledged_at ? (
-                      <Button
-                        variant="secondary"
-                        label="Acknowledge"
-                        onClick={() => void onAcknowledge(report.id)}
-                      />
-                    ) : null}
-                  </Stack>
-                </Card>
-              ))}
-            </Stack>
-
-            <Stack gap={2}>
-              <Heading level={3}>Enforcement</Heading>
-              <Card padding={4}>
-                <form onSubmit={onManualBan} className="login-form">
-                  <Stack gap={3}>
-                    <Heading level={4}>Manual ban (dashboard → API → enforcement)</Heading>
-                    <label htmlFor="ban-ip">IP address</label>
-                    <input
-                      id="ban-ip"
-                      value={banIp}
-                      onChange={(event) => setBanIp(event.target.value)}
-                      placeholder="198.51.100.10"
-                      required
-                    />
-                    <label htmlFor="ban-reason">Reason</label>
-                    <input
-                      id="ban-reason"
-                      value={banReason}
-                      onChange={(event) => setBanReason(event.target.value)}
-                      placeholder="confirmed lab attack"
-                    />
-                    <Button type="submit" variant="primary" label="Ban for 15 minutes" />
-                  </Stack>
-                </form>
-              </Card>
-              {bans.map((ban) => (
-                <Card key={ban.id} padding={4}>
-                  <Stack gap={2}>
-                    <Stack direction="horizontal" hAlign="between" vAlign="center">
-                      <Heading level={4}>{ban.ip}</Heading>
-                      <Badge
-                        variant={ban.revoked_at ? "neutral" : "error"}
-                        label={ban.revoked_at ? "Revoked" : `${ban.source} ban`}
-                      />
-                    </Stack>
-                    <Text color="secondary">
-                      Expires {ban.expires_at ? new Date(ban.expires_at).toISOString() : "never"}
-                      {ban.reason ? ` · ${ban.reason}` : ""}
-                    </Text>
-                    {!ban.revoked_at ? (
-                      <Button
-                        variant="secondary"
-                        label="Revoke"
-                        onClick={() => void onRevokeBan(ban.id)}
-                      />
-                    ) : null}
-                  </Stack>
-                </Card>
-              ))}
-              <Card padding={4}>
-                <form onSubmit={onAddAllowlist} className="login-form">
-                  <Stack gap={2}>
-                    <Heading level={4}>Allowlist</Heading>
-                    <input
-                      value={allowIp}
-                      onChange={(event) => setAllowIp(event.target.value)}
-                      placeholder="IP to allow"
-                      required
-                    />
-                    <input
-                      value={allowNote}
-                      onChange={(event) => setAllowNote(event.target.value)}
-                      placeholder="note"
-                    />
-                    <Button type="submit" variant="secondary" label="Add to allowlist" />
-                  </Stack>
-                </form>
-              </Card>
-              {allowlist.map((entry) => (
-                <Card key={entry.ip} padding={4}>
-                  <Stack direction="horizontal" hAlign="between" vAlign="center">
-                    <Text>
-                      {entry.ip}
-                      {entry.note ? ` · ${entry.note}` : ""}
-                    </Text>
-                    <Button
-                      variant="secondary"
-                      label="Remove"
-                      onClick={() => void onRemoveAllowlist(entry.ip)}
-                    />
-                  </Stack>
-                </Card>
-              ))}
-            </Stack>
-
-            <Stack gap={2}>
-              <Heading level={3}>Memory knowledge base</Heading>
-              {!loading && memoryChunks.length === 0 ? (
-                <Card padding={4}>
-                  <Text>No knowledge notes yet.</Text>
-                </Card>
-              ) : null}
-              {memoryChunks.map((chunk) => (
-                <Card key={chunk.id} padding={4}>
-                  <Stack gap={1}>
-                    <Heading level={4}>{chunk.title ?? chunk.id}</Heading>
-                    <Text color="secondary">
-                      {chunk.source}
-                      {chunk.ref_id ? ` · ${chunk.ref_id}` : ""}
-                    </Text>
-                    <Text>{chunk.text}</Text>
-                  </Stack>
-                </Card>
-              ))}
-            </Stack>
-
-            <Stack gap={2}>
-              <Heading level={3}>Snapshots</Heading>
-              {!loading && snapshots.length === 0 ? (
-                <Card padding={4}>
-                  <Text>No snapshots yet. Merging to main writes one.</Text>
-                </Card>
-              ) : null}
-              {snapshots.map((snapshot) => {
-                const routes = snapshot.data.routes ?? [];
-                const findings = snapshot.data.open_findings ?? [];
-                const failed =
-                  snapshot.override || snapshot.check_result !== "success";
-                return (
-                  <Card key={snapshot.id} padding={4}>
-                    <Stack gap={2}>
-                      <Stack direction="horizontal" hAlign="between" vAlign="center">
-                        <Heading level={4}>
-                          {snapshot.commit_sha.slice(0, 10)}
-                        </Heading>
-                        <Badge
-                          variant={failed ? "error" : "neutral"}
-                          label={
-                            snapshot.override
-                              ? "Override"
-                              : (snapshot.check_result ?? "unknown")
-                          }
-                        />
-                      </Stack>
-                      <Text color="secondary">
-                        {snapshot.repo ? `${snapshot.repo} · ` : ""}
-                        {snapshot.author ?? "unknown author"}
-                        {snapshot.pr_number ? ` · PR #${snapshot.pr_number}` : ""}
-                        {snapshot.merged_at
-                          ? ` · ${new Date(snapshot.merged_at).toISOString()}`
-                          : ""}
-                      </Text>
-                      <Text>
-                        {routes.length} routes, {findings.length} open findings
-                        {snapshot.summary ? `. ${snapshot.summary}` : "."}
-                      </Text>
-                      {findings.length > 0 ? (
-                        <Stack gap={1}>
-                          {findings.map((finding, index) => (
-                            <Text key={`${finding.file}:${finding.line}:${index}`} color="secondary">
-                              {finding.file}:{finding.line} {finding.function} —{" "}
-                              {finding.explanation}
-                            </Text>
-                          ))}
-                        </Stack>
-                      ) : null}
-                    </Stack>
-                  </Card>
-                );
-              })}
-            </Stack>
-
-            <Stack gap={2}>
-              <Heading level={3}>Journal</Heading>
-              {!loading && journal.length === 0 ? (
-                <Card padding={4}>
-                  <Text>No journal entries yet.</Text>
-                </Card>
-              ) : null}
-              {journal.map((entry) => (
-                <Card key={entry.id} padding={4}>
-                  <Stack gap={2}>
-                    <Stack direction="horizontal" hAlign="between" vAlign="center">
-                      <Heading level={4}>{entry.kind}</Heading>
-                      <Badge variant="neutral" label={entry.trust_level} />
-                    </Stack>
-                    <Text color="secondary">
-                      {entry.repo ? `${entry.repo} · ` : ""}
-                      {entry.author ?? "unknown"}
-                      {entry.pr_number ? ` · PR #${entry.pr_number}` : ""} ·{" "}
-                      {new Date(entry.created_at).toISOString()}
-                    </Text>
-                    {entry.body ? <Text>{entry.body}</Text> : null}
-                  </Stack>
-                </Card>
-              ))}
-            </Stack>
-          </Stack>
-        ) : (
+        {!token ? (
           <Card padding={4}>
             <form onSubmit={onSignIn} className="login-form">
               <Stack gap={3}>
-                <Heading level={2}>Admin sign in</Heading>
+                <Heading level={2}>Sign in</Heading>
                 {supabaseConfigured ? (
-                  <>
-                    <label htmlFor="admin-email">Admin email</label>
+                  <Stack gap={1}>
+                    <label htmlFor="signin-email">Email</label>
                     <input
-                      id="admin-email"
+                      id="signin-email"
                       type="email"
                       value={email}
                       onChange={(event) => setEmail(event.target.value)}
                       autoComplete="username"
                       required
                     />
-                  </>
+                  </Stack>
                 ) : null}
-                <label htmlFor="admin-password">Admin password</label>
-                <input
-                  id="admin-password"
-                  type="password"
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  autoComplete="current-password"
-                  required
-                />
+                <Stack gap={1}>
+                  <label htmlFor="signin-password">Password</label>
+                  <input
+                    id="signin-password"
+                    type="password"
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    autoComplete="current-password"
+                    required
+                  />
+                </Stack>
                 <Button type="submit" variant="primary" label="Sign in" />
               </Stack>
             </form>
           </Card>
+        ) : selectedProject ? (
+          <Stack gap={4}>
+            <Stack direction="horizontal" hAlign="between" vAlign="center">
+              <Button
+                variant="secondary"
+                label="Back to projects"
+                onClick={() => {
+                  setSelectedId(null);
+                  setEditing(false);
+                  setError(null);
+                  setNotice(null);
+                }}
+              />
+              <Button
+                variant="secondary"
+                label={editing ? "Close editor" : "Edit project"}
+                onClick={() => {
+                  setEditForm(projectToForm(selectedProject));
+                  setEditing((value) => !value);
+                  setNotice(null);
+                }}
+              />
+            </Stack>
+
+            <Stack gap={2}>
+              <Stack direction="horizontal" hAlign="between" vAlign="center">
+                <Heading level={2}>{selectedProject.name}</Heading>
+                <Badge
+                  variant={selectedProject.telemetry_configured ? "neutral" : "error"}
+                  label={
+                    selectedProject.telemetry_configured
+                      ? "Vercel telemetry connected"
+                      : "Vercel not configured"
+                  }
+                />
+              </Stack>
+              <Card padding={4}>
+                <Stack gap={2}>
+                  <Text>
+                    GitHub: {selectedProject.repo ?? "not connected"}
+                    {selectedProject.github_token_hint
+                      ? ` · token ${selectedProject.github_token_hint}`
+                      : ""}
+                  </Text>
+                  <Text color="secondary">
+                    Site: {selectedProject.site_url ?? "not set"}
+                    {selectedProject.vercel_project_id
+                      ? ` · Vercel ${selectedProject.vercel_project_id}`
+                      : ""}
+                    {selectedProject.vercel_team_id
+                      ? ` / ${selectedProject.vercel_team_id}`
+                      : ""}
+                  </Text>
+                  <Text color="secondary">
+                    Logs retained {selectedProject.log_retention_days} days
+                    {selectedProject.telemetry_last_pulled_at
+                      ? ` · last pulled ${new Date(selectedProject.telemetry_last_pulled_at).toISOString()}`
+                      : " · no telemetry pulled yet"}
+                  </Text>
+                  {selectedProject.telemetry_last_error ? (
+                    <Text className="error-text">
+                      Telemetry error: {selectedProject.telemetry_last_error}
+                    </Text>
+                  ) : null}
+                  <Stack direction="horizontal" gap={2}>
+                    <Button
+                      variant="secondary"
+                      label="Check repository"
+                      onClick={() => void onCheckRepo()}
+                    />
+                  </Stack>
+                </Stack>
+              </Card>
+            </Stack>
+
+            {editing ? (
+              <Card padding={4}>
+                <Stack gap={3}>
+                  <Heading level={3}>Edit project</Heading>
+                  {renderProjectForm(editForm, setEditForm, "edit")}
+                </Stack>
+              </Card>
+            ) : null}
+
+            <Stack gap={2}>
+              <Heading level={3}>Project workspace</Heading>
+              <Card padding={4}>
+                <Stack gap={2}>
+                  <Text color="secondary">
+                    Shift-left reviews, runtime logs, alerts, reports, enforcement, and memory panels are scoped to this project.
+                  </Text>
+                  {loading ? <Text>Loading...</Text> : null}
+                </Stack>
+              </Card>
+            </Stack>
+          </Stack>
+        ) : (
+          <Stack gap={4}>
+            <Stack direction="horizontal" hAlign="between" vAlign="center">
+              <Heading level={2}>Projects</Heading>
+              <Button
+                variant="primary"
+                label={showCreate ? "Close" : "Add project"}
+                onClick={() => {
+                  setShowCreate((value) => !value);
+                  setError(null);
+                }}
+              />
+            </Stack>
+
+            {showCreate ? (
+              <Card padding={4}>
+                <Stack gap={3}>
+                  <Heading level={3}>Add project</Heading>
+                  {renderProjectForm(createForm, setCreateForm, "create")}
+                </Stack>
+              </Card>
+            ) : null}
+
+            {loading ? <Text>Loading projects...</Text> : null}
+            {!loading && projects.length === 0 && !showCreate ? (
+              <Card padding={4}>
+                <Stack gap={2}>
+                  <Text>No projects yet.</Text>
+                  <Text color="secondary">
+                    Add a project with a GitHub repository and optional Vercel site configuration.
+                  </Text>
+                </Stack>
+              </Card>
+            ) : null}
+
+            {projects.map((project) => (
+              <Card key={project.id} padding={4}>
+                <Stack gap={2}>
+                  <Stack direction="horizontal" hAlign="between" vAlign="center">
+                    <Heading level={3}>{project.name}</Heading>
+                    <Badge
+                      variant={project.telemetry_configured ? "neutral" : "error"}
+                      label={project.telemetry_configured ? "Telemetry on" : "Telemetry off"}
+                    />
+                  </Stack>
+                  <Text>{project.repo ?? "No repository"}</Text>
+                  <Text color="secondary">
+                    {project.site_url ?? "No site URL"}
+                    {project.vercel_project_id ? ` · Vercel ${project.vercel_project_id}` : ""}
+                  </Text>
+                  <Stack direction="horizontal" gap={2}>
+                    <Button
+                      variant="primary"
+                      label="Open project"
+                      onClick={() => openProject(project.id)}
+                    />
+                  </Stack>
+                </Stack>
+              </Card>
+            ))}
+          </Stack>
         )}
       </Stack>
     </main>
