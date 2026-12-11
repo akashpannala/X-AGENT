@@ -16,6 +16,7 @@ import {
   type ProjectCreateInput,
   type ProjectUpdateInput,
 } from "./api";
+import { ProjectDetail } from "./ProjectDetail";
 import { supabase, supabaseConfigured } from "./supabase";
 
 const TOKEN_KEY = "cyberguardian.dashboard.token";
@@ -494,17 +495,7 @@ export default function App() {
               </Card>
             ) : null}
 
-            <Stack gap={2}>
-              <Heading level={3}>Project workspace</Heading>
-              <Card padding={4}>
-                <Stack gap={2}>
-                  <Text color="secondary">
-                    Shift-left reviews, runtime logs, alerts, reports, enforcement, and memory panels are scoped to this project.
-                  </Text>
-                  {loading ? <Text>Loading...</Text> : null}
-                </Stack>
-              </Card>
-            </Stack>
+            {token ? <ProjectDetail token={token} project={selectedProject} /> : null}
           </Stack>
         ) : (
           <Stack gap={4}>
