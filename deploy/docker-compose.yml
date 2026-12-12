@@ -25,7 +25,6 @@ services:
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://cyberguardian:cyberguardian@db:5432/cyberguardian}
       AUTH_MODE: ${AUTH_MODE:-local}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
-      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       SERVICE_TOKEN: ${SERVICE_TOKEN}
       SESSION_SECRET: ${SESSION_SECRET}
       SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY}

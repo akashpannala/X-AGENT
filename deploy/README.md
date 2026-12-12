@@ -7,7 +7,7 @@ Target: a single Ubuntu EC2 instance running the Docker Compose stack against **
 - Ubuntu 24.04 LTS, `t3.large` (2 vCPU, 8 GB) minimum. The connector loads Qwen2.5-Coder-1.5B on CPU; allow ~3 GB RAM for a review.
 - 30 GB gp3 disk is enough for images, model weights, and the database. Attach an Elastic IP.
 - Security group inbound: `22` from your IP, plus `80` (and `443` for TLS). Never open `5432` or `18000`.
-- Outbound: `443` for GitHub API, Docker Hub, PyPI, and Hugging Face.
+- Outbound: `443` for GitHub API, Vercel API, Docker Hub, PyPI, and Hugging Face.
 
 ## 2. Install Docker
 
@@ -40,8 +40,8 @@ Fill locally (never commit or paste into logs):
 
 - `DATABASE_URL` — Supabase Postgres session-pooler URL if the direct host is IPv6-only; URL-encode special characters.
 - `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` (dashboard-safe), `SUPABASE_SECRET_KEY` (API/server only), optional `SUPABASE_JWT_SECRET` for legacy HS256 projects.
-- `ADMIN_EMAIL` — create this user in Supabase Auth with a strong password; the API restricts admin access to that email (or an `admin` role claim).
-- `AUTH_MODE=supabase`.
+- `AUTH_MODE=supabase`. Create dashboard users manually in Supabase Auth with signup disabled; there is no admin role, and each authenticated user can access only projects they own.
+- `COLLECTOR_MAX_IP_BLOCKS` — Vercel Firewall IP block capacity (10 on Hobby, 40 on Pro by default).
 - Random `SERVICE_TOKEN`, `SESSION_SECRET`, `SECRET_ENCRYPTION_KEY`. Keep `SECRET_ENCRYPTION_KEY` stable: changing it makes stored repository tokens undecryptable.
 
 For local development without Supabase, use `AUTH_MODE=local`, omit `DATABASE_URL`, and add `--profile local-db` to the compose command; the dashboard falls back to password login when Supabase URL/key are blank.
@@ -53,7 +53,7 @@ docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.prod.yml up
 docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.prod.yml ps
 ```
 
-Open `http://<elastic-ip>/` and sign in with the Supabase admin email/password. The API starts by running `alembic upgrade head` against `DATABASE_URL`.
+Open `http://<elastic-ip>/` and sign in with a Supabase user email/password. Create a project from the dashboard with its GitHub repository/token and, for runtime features, its Vercel project/team/token and site URL. The API starts by running `alembic upgrade head` against `DATABASE_URL`. Outbound access to `api.vercel.com` is required for the collector.
 
 The production override:
 
@@ -82,4 +82,4 @@ Use HTTPS before connecting real GitHub tokens. Two options:
 - Backup: use Supabase database backups or `pg_dump` against `DATABASE_URL` from a host that can reach it. For the local-db profile, use the compose `db` service with `--profile local-db`.
 - Keep `deploy/.env` out of git and out of images; Compose injects it at runtime.
 - The connector is a single worker per connection; run one connector replica on this host.
-- Skeleton-mode warning: reports remain empty until a real agents backend returns one; the detector stub never auto-bans. Do not present the scaffold as passing S4–S6b exit checks.
+- Skeleton-mode warning: reports remain empty until a real agents backend returns one; the detector stub never auto-bans. Vercel collection and Firewall sync require a configured project, valid tokens, a site URL, and structured app JSON containing a trusted client IP. Do not present the scaffold as passing S4–S6b exit checks.
