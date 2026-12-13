@@ -83,8 +83,8 @@ def process_window(
     if not project_id:
         raise ValueError("detector window is missing project_id")
     scored = scorer.score(row)
-    attack = scored.get("predicted_class") not in {"benign", "unknown", "unknown_anomaly"}
-    if not attack:
+    predicted_class = str(scored.get("predicted_class", "benign"))
+    if predicted_class in {"benign", "unknown", ""}:
         return None
     window_keys = (
         "window_seconds",
