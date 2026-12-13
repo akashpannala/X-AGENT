@@ -73,7 +73,7 @@ class ReviewIn(BaseModel):
 class ReportIn(BaseModel):
     alert: dict[str, Any]
     events: list[dict[str, Any]] = Field(default_factory=list)
-    memory: list[dict[str, Any]] = Field(default_factory=list)
+    memory: list[dict[str, Any]] | dict[str, Any] = Field(default_factory=dict)
     context: dict[str, Any] = Field(default_factory=dict)
 
 

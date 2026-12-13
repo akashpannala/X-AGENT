@@ -61,7 +61,7 @@ def generate_json(
     text = "".join(
         str(part.get("text") or "")
         for part in (parts or [])
-        if isinstance(part, dict)
+        if isinstance(part, dict) and not part.get("thought")
     ).strip()
     if text.startswith("```"):
         lines = text.splitlines()
