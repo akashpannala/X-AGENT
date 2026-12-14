@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import os
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -92,10 +94,61 @@ class ArtifactScorer:
         }
 
 
+class RemoteScorer:
+    mode = "remote"
+
+    def __init__(self, base_url: str, token: str = "", timeout: float = 30.0) -> None:
+        if not base_url.strip():
+            raise ValueError("DETECTOR_REMOTE_URL is required in remote mode")
+        self.base_url = base_url.rstrip("/")
+        self.token = token
+        self.timeout = timeout
+
+    def score(self, row: dict[str, Any]) -> dict[str, Any]:
+        payload = {
+            "src_ip": str(row.get("src_ip") or ""),
+            "app_version": str(row.get("app_version") or ""),
+            "features": row,
+            "window": {},
+        }
+        request = urllib.request.Request(
+            f"{self.base_url}/v1/score",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "X-Service-Token": self.token,
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                result = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(
+                f"detector API request failed ({exc.code}): {detail}"
+            ) from exc
+        except urllib.error.URLError as exc:
+            raise RuntimeError(f"detector API request failed: {exc.reason}") from exc
+        except json.JSONDecodeError as exc:
+            raise RuntimeError("detector API returned non-JSON") from exc
+        if not isinstance(result, dict):
+            raise RuntimeError("detector API returned a malformed response")
+        return result
+
+
 def load_scorer(model_dir: str | None = None) -> Any:
+    mode = os.environ.get("DETECTOR_MODE", "stub").strip().lower()
+    if mode == "remote":
+        url = os.environ.get("DETECTOR_REMOTE_URL", "").strip()
+        token = os.environ.get("DETECTOR_REMOTE_TOKEN") or os.environ.get(
+            "SERVICE_TOKEN", ""
+        )
+        timeout = float(os.environ.get("DETECTOR_REMOTE_TIMEOUT", "30"))
+        return RemoteScorer(url, token=token, timeout=timeout)
+    if mode == "stub":
+        return StubScorer()
     directory = model_dir or os.environ.get("DETECTOR_MODEL_DIR", "/models/runtime")
     if directory and (Path(directory) / "metadata.json").exists():
-        if os.environ.get("DETECTOR_MODE", "stub") == "stub":
-            return StubScorer()
         return ArtifactScorer(directory)
     return StubScorer()
