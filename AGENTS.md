@@ -4,7 +4,7 @@ Read `README.md` first for what the project is, the architecture, the tech stack
 
 ## Non-negotiable rules
 
-- **Lab only.** Simulated attacks run only against the project's own demo app inside the isolated Docker network. Never target third-party systems.
+- **Own systems only.** Any simulated traffic runs only against the project's own application; never target third-party systems.
 - **LLM agents are report-only.** They may read memory through the API and write reports. They have no shell, file-write, unrestricted network, ban, or enforcement access.
 - **Action authority.** Only the numeric ML detector can auto-ban; only a human through the dashboard can manual-ban.
 - **Auto-ban controls.** Use only the calibrated detector score, apply the allowlist, and default to a 15-minute expiry. Unknown-anomaly alerts never auto-ban.
@@ -76,13 +76,13 @@ Read `README.md` first for what the project is, the architecture, the tech stack
 
 **Exit check:** a PR with a planted SQL injection gets a comment and a failed check; after merging a clean PR, a snapshot and journal entry appear in the database/API and dashboard.
 
-### S4 — Lab and Data
+### S4 — Runtime Data
 
 **Goal:** labelled runtime dataset.
 
-- Flask demo app writes one JSON log record per request with `app_version`.
-- Benign traffic generator at several times attack volume, including benign-but-unusual behaviour.
-- Four lab-only attack classes: SQL injection, brute force, path traversal, and scanning.
+- Approved runtime apps write one JSON log record per request with `app_version`; the former lab fixture service was removed.
+- Benign traffic at several times attack volume, including benign-but-unusual behaviour.
+- Four attack classes: SQL injection, brute force, path traversal, and scanning.
 - Pipeline normalises to the unified schema, reorders with a short buffer, stores raw logs by run ID, and builds 10s/60s/5m plus global windows.
 - Split by attack run and hold one class out.
 
@@ -149,7 +149,7 @@ Read `README.md` first for what the project is, the architecture, the tech stack
 
 - Prepare figures, result tables, limitations, related work, and reproducibility notes.
 - Demo fixtures: planted-vulnerability PR, merge, simulated attack, alert, report, manual ban.
-- Offline mode with local PostgreSQL + pgvector and local models; rehearse recovery steps.
+- Rehearse recovery steps with the documented Supabase and remote detector boundaries.
 
 **Exit check:** the full demo runs end-to-end offline twice consecutively, and paper tables match saved run IDs.
 
@@ -177,6 +177,6 @@ Never cut R1–R11, the held-out attack class, mandatory baselines, calibrated t
 
 ## Current status
 
-S0–S3 are implemented and unit-tested, and released as `v1.0.0` (shift-left stack: API, shift-left library, connector worker). S3 runs through the dashboard connector: connect a repository with a bot-account token, trigger review on GitHub PR events via `/hooks/trigger` (GitHub Action plus Cloudflare Tunnel), post one updated comment, set the `cyberguardian/gate` status, request changes on findings, and on merge write a snapshot plus journal (including override recording). The connector runs in `--serve` mode; the legacy polling loop is retained only behind `--once`.
+S0–S3 are implemented and unit-tested, and released as `v1.0.0` (shift-left stack: API, shift-left library, connector worker). S3 runs through the dashboard connector: connect a repository with a bot-account token, trigger review on GitHub PR events via `/hooks/trigger` (GitHub Action plus an HTTPS endpoint), post one updated comment, set the `cyberguardian/gate` status, request changes on findings, and on merge write a snapshot plus journal (including override recording). The connector runs in `--serve` mode; the legacy polling loop is retained only behind `--once`.
 
-The current `dev` branch adds **multi-tenant project plumbing and an S4–S6b working skeleton only** (see `README.md`): manually provisioned Supabase accounts with owner-scoped projects (no admin role), project-scoped shift-left/runtime data, a Vercel runtime log collector with Firewall ban sync, detector activation, model gateway stubs with optional AI Studio settings, lab app/traffic/window pipeline, detector training skeleton, agents worker, memory/enforcement/report API routes, and dashboard project/workspace views. Default model modes are honest stubs that produce no findings/reports and never auto-ban; no reports are seeded. S4–S6b exit checks have not passed, live Supabase/Vercel smoke tests have not been run, no real model keys/data are committed, and no evaluation results are claimed. Continue from S4/S5 real dataset and calibration work only after the owner supplies real models/data/credentials; do not mark those sprints complete without observed exit checks. See `README.md`.
+The current `dev` branch adds **multi-tenant project plumbing and an S4–S6b working skeleton only** (see `README.md`): manually provisioned Supabase accounts with owner-scoped projects (no admin role), project-scoped shift-left/runtime data, a Vercel runtime log collector with Firewall ban sync, a single-container AWS deployment with a remote detector API and optional AI Studio model gateway, runtime window pipeline, detector training code, agents worker, memory/enforcement/report API routes, and dashboard project/workspace views. The former lab service, local database profile, and tunnel service were removed. Default model modes are honest stubs that produce no findings/reports and never auto-ban; no reports are seeded. S4–S6b exit checks have not passed, live Supabase/Vercel smoke tests have not been run, no real model keys/data are committed, and no evaluation results are claimed. Continue from S4/S5 real dataset and calibration work only after the owner supplies real models/data/credentials; do not mark those sprints complete without observed exit checks. See `README.md`.
