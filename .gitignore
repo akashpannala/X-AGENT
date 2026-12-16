@@ -18,14 +18,10 @@ dist/
 deploy/.env
 data/
 
-# Large local model weights (base model stays out of git; adapters are tracked)
-models/base/
-models/runtime/
+# Local model artifacts (stored outside the repository under ~/References/models)
+models/
 
 # Editors and OS
 .DS_Store
 .idea/
 .vscode/
-
-# Extracted adapter directory (the zip is the tracked artifact)
-models/cyberguardian-lora-adapter-v1/

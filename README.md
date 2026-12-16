@@ -46,13 +46,11 @@ CyberGuardian/
 │   ├── shiftleft/         AST extraction, reviewer gate, snapshot writer
 │   ├── model_api/         pluggable 3-slot model gateway (stub by default)
 │   └── detector/          feature/training code, LightGBM + Isolation Forest
-├── models/                tracked adapters; base weights stay local
 ├── deploy/                Docker Compose and environment template
-├── tests/                 repository-level checks
 └── assets/                repository images
 ```
 
-`References/` and `data/` are owner-held and untracked; they are not part of the build, test, or implementation workflow.
+Local datasets and model artifacts live outside the repository under `~/References/data` and `~/References/models`; they are owner-held and not part of the build, test, or implementation workflow.
 
 ## Technology overview
 
