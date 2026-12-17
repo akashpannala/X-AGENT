@@ -2,6 +2,7 @@ from fastapi.testclient import TestClient
 
 from app.config import get_settings
 from app.crypto import decrypt_token, encrypt_token, token_hint
+from app.github_app import GitHubAppError
 from app.routes.connections import normalize_repo
 from test_api import (  # noqa: F401 - pytest fixtures imported for collection
     SERVICE_HEADERS,
@@ -30,19 +31,19 @@ def test_normalize_repo_rejects_bad_value() -> None:
     raise AssertionError("expected ValueError")
 
 
-def test_token_round_trip_and_hint() -> None:
+def test_stored_secret_encryption_round_trip_and_hint() -> None:
     settings = get_settings()
-    ciphertext = encrypt_token("ghp_secret_value", settings)
-    assert ciphertext != "ghp_secret_value"
-    assert decrypt_token(ciphertext, settings) == "ghp_secret_value"
-    assert token_hint("ghp_secret_value") == "…alue"
+    ciphertext = encrypt_token("vercel-secret-value", settings)
+    assert ciphertext != "vercel-secret-value"
+    assert decrypt_token(ciphertext, settings) == "vercel-secret-value"
+    assert token_hint("vercel-secret-value") == "…alue"
 
 
 def test_internal_connections_requires_service(client: TestClient) -> None:
     assert client.get("/internal/connections").status_code == 401
 
 
-def test_internal_connections_returns_project_and_ciphertext(
+def test_internal_connections_returns_project_and_installation(
     client: TestClient, fake_session: FakeSession
 ) -> None:
     fake_session.queue(
@@ -50,13 +51,184 @@ def test_internal_connections_returns_project_and_ciphertext(
             "id": "c1",
             "project_id": "p1",
             "repo": "owner/name",
-            "token_ciphertext": "cipher",
+            "installation_id": 9001,
+            "github_repo_id": 555,
         }
     )
     response = client.get("/internal/connections", headers=SERVICE_HEADERS)
     assert response.status_code == 200
-    assert response.json()[0]["token_ciphertext"] == "cipher"
+    assert response.json()[0]["installation_id"] == 9001
+    assert response.json()[0]["github_repo_id"] == 555
     assert response.json()[0]["project_id"] == "p1"
+    assert "token_ciphertext" not in response.json()[0]
+
+
+def test_internal_lookup_connection_matches_installation_repository(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    fake_session.queue(
+        {
+            "id": "c1",
+            "project_id": "p1",
+            "repo": "owner/name",
+            "installation_id": 9001,
+            "github_repo_id": 555,
+            "enabled": True,
+        }
+    )
+    response = client.get(
+        "/internal/connections/lookup?installation_id=9001&repository_id=555",
+        headers=SERVICE_HEADERS,
+    )
+    assert response.status_code == 200
+    assert response.json()["id"] == "c1"
+    params = fake_session.statements[0].compile().params
+    assert 9001 in params.values()
+    assert 555 in params.values()
+
+
+def test_internal_lookup_connection_returns_404(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    response = client.get(
+        "/internal/connections/lookup?installation_id=1&repository_id=2",
+        headers=SERVICE_HEADERS,
+    )
+    assert response.status_code == 404
+
+
+def test_internal_github_token_requires_active_connection(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    fake_session.queue(
+        {
+            "id": "c1",
+            "project_id": "p1",
+            "repo": "owner/name",
+            "installation_id": 9001,
+            "enabled": False,
+        }
+    )
+    response = client.post(
+        "/internal/connections/c1/github-token",
+        json={"project_id": "p1"},
+        headers=SERVICE_HEADERS,
+    )
+    assert response.status_code == 409
+
+
+def test_internal_github_token_mints_installation_token(
+    client: TestClient, fake_session: FakeSession, monkeypatch
+) -> None:
+    fake_session.queue(
+        {
+            "id": "c1",
+            "project_id": "p1",
+            "repo": "owner/name",
+            "installation_id": 9001,
+            "enabled": True,
+        }
+    )
+    calls: list[int] = []
+
+    def fake_mint(_settings, installation_id: int):
+        calls.append(installation_id)
+        return "ghs_token", "2026-12-17T11:00:00+00:00"
+
+    monkeypatch.setattr("app.routes.internal.mint_installation_token", fake_mint)
+    response = client.post(
+        "/internal/connections/c1/github-token",
+        json={"project_id": "p1"},
+        headers=SERVICE_HEADERS,
+    )
+    assert response.status_code == 200
+    assert response.json() == {
+        "token": "ghs_token",
+        "expires_at": "2026-12-17T11:00:00+00:00",
+    }
+    assert calls == [9001]
+
+
+def test_internal_github_token_reports_github_error(
+    client: TestClient, fake_session: FakeSession, monkeypatch
+) -> None:
+    fake_session.queue(
+        {
+            "id": "c1",
+            "project_id": "p1",
+            "repo": "owner/name",
+            "installation_id": 9001,
+            "enabled": True,
+        }
+    )
+
+    def fake_mint(_settings, _installation_id: int):
+        raise GitHubAppError("GitHub API returned 401")
+
+    monkeypatch.setattr("app.routes.internal.mint_installation_token", fake_mint)
+    response = client.post(
+        "/internal/connections/c1/github-token",
+        json={"project_id": "p1"},
+        headers=SERVICE_HEADERS,
+    )
+    assert response.status_code == 502
+
+
+def test_internal_installation_state_disables_installation(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    response = client.post(
+        "/internal/connections/installation-state",
+        json={
+            "installation_id": 9001,
+            "enabled": False,
+            "error": "GitHub App suspended",
+            "clear_mapping": False,
+        },
+        headers=SERVICE_HEADERS,
+    )
+    assert response.status_code == 200
+    assert fake_session.committed is True
+    params = fake_session.statements[0].compile().params
+    assert 9001 in params.values()
+    assert False in params.values()
+    assert "GitHub App suspended" in params.values()
+    assert "installation_id" not in params
+
+
+def test_internal_installation_state_clears_deleted_mapping(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    response = client.post(
+        "/internal/connections/installation-state",
+        json={
+            "installation_id": 9001,
+            "enabled": False,
+            "error": "GitHub App uninstalled",
+            "clear_mapping": True,
+        },
+        headers=SERVICE_HEADERS,
+    )
+    assert response.status_code == 200
+    params = fake_session.statements[0].compile().params
+    assert None in params.values()
+
+
+def test_internal_disable_connection_clears_mapping(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    response = client.post(
+        "/internal/connections/c1/disable",
+        json={"project_id": "p1", "error": "Repository removed"},
+        headers=SERVICE_HEADERS,
+    )
+    assert response.status_code == 200
+    assert fake_session.committed is True
+    params = fake_session.statements[0].compile().params
+    assert "p1" in params.values()
+    assert "c1" in params.values()
+    assert False in params.values()
+    assert "Repository removed" in params.values()
 
 
 def test_internal_polled_is_project_scoped(

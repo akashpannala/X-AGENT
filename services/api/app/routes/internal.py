@@ -9,7 +9,9 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from ..auth import require_service
+from ..config import Settings, get_settings
 from ..db import get_session
+from ..github_app import GitHubAppError, mint_installation_token
 from ..models import alerts, pull_request_reviews, repo_connections, snapshots
 
 router = APIRouter(prefix="/internal", tags=["internal"])
@@ -33,6 +35,22 @@ class PolledIn(BaseModel):
     error: str | None = None
 
 
+class ConnectionTokenIn(BaseModel):
+    project_id: str
+
+
+class InstallationStateIn(BaseModel):
+    installation_id: int
+    enabled: bool
+    error: str | None = None
+    clear_mapping: bool = False
+
+
+class ConnectionDisableIn(BaseModel):
+    project_id: str
+    error: str | None = None
+
+
 @router.get("/connections")
 def internal_connections(
     session: Annotated[Session, Depends(get_session)],
@@ -44,6 +62,110 @@ def internal_connections(
         .all()
     )
     return [dict(row) for row in rows]
+
+
+@router.get("/connections/lookup")
+def internal_lookup_connection(
+    session: Annotated[Session, Depends(get_session)],
+    _service: Annotated[str, Depends(require_service)],
+    installation_id: int = Query(...),
+    repository_id: int = Query(...),
+) -> dict[str, Any]:
+    row = (
+        session.execute(
+            select(repo_connections).where(
+                repo_connections.c.installation_id == installation_id,
+                repo_connections.c.github_repo_id == repository_id,
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="not found")
+    return dict(row)
+
+
+@router.post("/connections/{connection_id}/github-token")
+def internal_github_token(
+    connection_id: str,
+    body: ConnectionTokenIn,
+    session: Annotated[Session, Depends(get_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    _service: Annotated[str, Depends(require_service)],
+) -> dict[str, str]:
+    row = (
+        session.execute(
+            select(repo_connections).where(
+                repo_connections.c.id == connection_id,
+                repo_connections.c.project_id == body.project_id,
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="not found")
+    if not row.get("enabled") or not row.get("installation_id"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="GitHub App connection is not active",
+        )
+    try:
+        token, expires_at = mint_installation_token(
+            settings, int(row["installation_id"])
+        )
+    except GitHubAppError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)
+        ) from exc
+    return {"token": token, "expires_at": expires_at}
+
+
+@router.post("/connections/installation-state")
+def internal_installation_state(
+    body: InstallationStateIn,
+    session: Annotated[Session, Depends(get_session)],
+    _service: Annotated[str, Depends(require_service)],
+) -> dict[str, str]:
+    values: dict[str, Any] = {
+        "enabled": body.enabled,
+        "last_error": body.error,
+    }
+    if body.clear_mapping:
+        values["installation_id"] = None
+        values["github_repo_id"] = None
+    session.execute(
+        repo_connections.update()
+        .where(repo_connections.c.installation_id == body.installation_id)
+        .values(**values)
+    )
+    session.commit()
+    return {"status": "ok"}
+
+
+@router.post("/connections/{connection_id}/disable")
+def internal_disable_connection(
+    connection_id: str,
+    body: ConnectionDisableIn,
+    session: Annotated[Session, Depends(get_session)],
+    _service: Annotated[str, Depends(require_service)],
+) -> dict[str, str]:
+    session.execute(
+        repo_connections.update()
+        .where(
+            repo_connections.c.id == connection_id,
+            repo_connections.c.project_id == body.project_id,
+        )
+        .values(
+            installation_id=None,
+            github_repo_id=None,
+            enabled=False,
+            last_error=body.error or "Repository removed from GitHub App installation",
+        )
+    )
+    session.commit()
+    return {"status": "ok"}
 
 
 @router.get("/alerts")

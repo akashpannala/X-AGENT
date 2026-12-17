@@ -1,7 +1,7 @@
-"""Encryption for stored repository tokens.
+"""Encryption for stored Vercel tokens.
 
-Tokens are encrypted at rest and never returned to the browser. The worker
-fetches the ciphertext and decrypts it with the same shared key.
+Tokens are encrypted at rest and never returned to the browser. The collector
+worker fetches the ciphertext and decrypts it with the same shared key.
 """
 
 from __future__ import annotations

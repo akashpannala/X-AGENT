@@ -10,6 +10,7 @@ from .routes import (
     alerts,
     auth,
     enforcement,
+    github_app,
     internal,
     journal,
     memory,
@@ -43,6 +44,7 @@ app.include_router(alerts.router)
 app.include_router(snapshots.router)
 app.include_router(journal.router)
 app.include_router(projects.router)
+app.include_router(github_app.router)
 app.include_router(observability.router)
 app.include_router(reviews.router)
 app.include_router(reports.router)

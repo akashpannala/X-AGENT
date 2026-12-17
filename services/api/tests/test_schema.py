@@ -98,6 +98,19 @@ def test_multitenant_keys_include_project_id() -> None:
         and constraint.name == "uq_repo_connections_project"
         for constraint in repo_connections.constraints
     )
+    assert any(
+        isinstance(constraint, UniqueConstraint)
+        and constraint.name == "uq_repo_connections_installation_repo"
+        for constraint in repo_connections.constraints
+    )
+
+
+def test_repo_connections_store_github_app_identity_without_tokens() -> None:
+    names = set(repo_connections.c.keys())
+    assert "installation_id" in names
+    assert "github_repo_id" in names
+    assert "token_ciphertext" not in names
+    assert "token_hint" not in names
 
 
 def test_bans_store_platform_sync_state() -> None:

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Annotated, Any
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -13,8 +13,13 @@ from sqlalchemy.orm import Session
 
 from ..auth import require_user
 from ..config import Settings, get_settings
-from ..crypto import decrypt_token, encrypt_token, token_hint
+from ..crypto import encrypt_token, token_hint
 from ..db import get_session
+from ..github_app import (
+    GitHubAppError,
+    issue_github_state,
+    mint_installation_token,
+)
 from ..models import projects, repo_connections
 from ..scoping import owned_project
 from .connections import normalize_repo, verify_github
@@ -33,7 +38,6 @@ class ProjectBase(BaseModel):
 
 class ProjectCreate(ProjectBase):
     repo: str = Field(min_length=1, max_length=256)
-    github_token: str = Field(min_length=1)
     vercel_token: str | None = None
 
 
@@ -42,7 +46,6 @@ class ProjectUpdate(BaseModel):
 
     name: str | None = Field(default=None, min_length=1, max_length=128)
     repo: str | None = None
-    github_token: str | None = None
     site_url: str | None = None
     vercel_project_id: str | None = None
     vercel_team_id: str | None = None
@@ -108,8 +111,13 @@ def _project_view(
         "id": project["id"],
         "name": project["name"],
         "repo": connection["repo"] if connection else None,
-        "github_token_hint": connection.get("token_hint") if connection else None,
-        "github_connected": bool(connection and connection.get("enabled")),
+        "github_installed": bool(connection and connection.get("installation_id")),
+        "github_connected": bool(
+            connection
+            and connection.get("enabled")
+            and connection.get("installation_id")
+        ),
+        "github_error": connection.get("last_error") if connection else None,
         "site_url": project.get("site_url"),
         "vercel_project_id": project.get("vercel_project_id"),
         "vercel_team_id": project.get("vercel_team_id"),
@@ -188,12 +196,6 @@ def create_project(
             detail="name is required",
         )
     repo = _normalize_repo_or_422(body.repo)
-    github_token = _clean(body.github_token)
-    if github_token is None:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="github_token is required",
-        )
     site_url = _normalize_site_url(body.site_url)
     vercel_project_id = _clean(body.vercel_project_id)
     vercel_team_id = _clean(body.vercel_team_id)
@@ -224,19 +226,84 @@ def create_project(
     connection_values: dict[str, Any] = {
         "id": uuid4().hex,
         "project_id": project_id,
-        "provider": "github_rest",
+        "provider": "github_app",
         "repo": repo,
-        "token_ciphertext": encrypt_token(github_token, settings),
-        "token_hint": token_hint(github_token),
-        "enabled": True,
+        "installation_id": None,
+        "github_repo_id": None,
+        "enabled": False,
         "poll_interval_seconds": 1800,
         "last_polled_at": None,
-        "last_error": None,
+        "last_error": "GitHub App not installed",
         "created_at": now,
     }
     session.execute(pg_insert(repo_connections).values(**connection_values))
     session.commit()
     return _project_view(project_values, connection_values)
+
+
+@router.post("/{project_id}/github/install")
+def start_github_install(
+    project_id: str,
+    session: Annotated[Session, Depends(get_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    user_id: Annotated[str, Depends(require_user)],
+) -> dict[str, str]:
+    _owned_project(session, project_id, user_id)
+    connection = _project_connection(session, project_id)
+    if connection is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="repository connection not found",
+        )
+    if (
+        not settings.github_app_id
+        or not settings.github_app_private_key_path
+        or not settings.github_app_slug
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="GitHub App is not configured",
+        )
+    state = issue_github_state(
+        settings, project_id, user_id, str(connection["repo"])
+    )
+    url = (
+        f"https://github.com/apps/{settings.github_app_slug}/installations/new"
+        f"?state={quote(state)}"
+    )
+    return {"url": url}
+
+
+@router.post("/{project_id}/github/disconnect")
+def disconnect_github(
+    project_id: str,
+    session: Annotated[Session, Depends(get_session)],
+    user_id: Annotated[str, Depends(require_user)],
+) -> dict[str, Any]:
+    project = _owned_project(session, project_id, user_id)
+    connection = _project_connection(session, project_id)
+    if connection is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="repository connection not found",
+        )
+    connection_values: dict[str, Any] = {
+        "provider": "github_app",
+        "installation_id": None,
+        "github_repo_id": None,
+        "enabled": False,
+        "last_error": "GitHub App disconnected",
+    }
+    session.execute(
+        repo_connections.update()
+        .where(
+            repo_connections.c.id == connection["id"],
+            repo_connections.c.project_id == project_id,
+        )
+        .values(**connection_values)
+    )
+    session.commit()
+    return _project_view(project, {**connection, **connection_values})
 
 
 @router.get("/{project_id}")
@@ -264,10 +331,15 @@ def check_project_repo(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="repository connection not found",
         )
-    error = verify_github(
-        connection["repo"],
-        decrypt_token(connection["token_ciphertext"], settings),
-    )
+    try:
+        if not connection.get("installation_id") or not connection.get("enabled"):
+            raise GitHubAppError("GitHub App is not connected")
+        token, _expires_at = mint_installation_token(
+            settings, int(connection["installation_id"])
+        )
+        error = verify_github(connection["repo"], token)
+    except GitHubAppError as exc:
+        error = str(exc)
     session.execute(
         repo_connections.update()
         .where(
@@ -353,8 +425,6 @@ def update_project(
         )
 
     repo = connection.get("repo") if connection else None
-    github_ciphertext = connection.get("token_ciphertext") if connection else None
-    github_hint = connection.get("token_hint") if connection else None
     if "repo" in updates:
         cleaned_repo = _clean(updates["repo"])
         if cleaned_repo is None:
@@ -362,32 +432,39 @@ def update_project(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="repo cannot be empty",
             )
-        repo = _normalize_repo_or_422(cleaned_repo)
-        connection_values["repo"] = repo
-    new_github_token = _clean(updates.get("github_token"))
-    if new_github_token:
-        github_ciphertext = encrypt_token(new_github_token, settings)
-        github_hint = token_hint(new_github_token)
-        connection_values["token_ciphertext"] = github_ciphertext
-        connection_values["token_hint"] = github_hint
+        new_repo = _normalize_repo_or_422(cleaned_repo)
+        connection_values["repo"] = new_repo
+        if new_repo != repo:
+            repo = new_repo
+            connection_values.update(
+                {
+                    "provider": "github_app",
+                    "installation_id": None,
+                    "github_repo_id": None,
+                    "enabled": False,
+                    "last_error": (
+                        "Repository changed; reconnect with the GitHub App"
+                    ),
+                }
+            )
 
     if connection is None:
-        if repo is None or github_ciphertext is None:
+        if repo is None:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="repo and github_token are required",
+                detail="repo is required",
             )
         connection_values = {
             "id": uuid4().hex,
             "project_id": project_id,
-            "provider": "github_rest",
+            "provider": "github_app",
             "repo": repo,
-            "token_ciphertext": github_ciphertext,
-            "token_hint": github_hint,
-            "enabled": True,
+            "installation_id": None,
+            "github_repo_id": None,
+            "enabled": False,
             "poll_interval_seconds": 1800,
             "last_polled_at": None,
-            "last_error": None,
+            "last_error": "GitHub App not installed",
             "created_at": datetime.now(timezone.utc),
         }
         session.execute(pg_insert(repo_connections).values(**connection_values))

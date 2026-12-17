@@ -1,4 +1,5 @@
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     Column,
     DateTime,
@@ -266,14 +267,19 @@ repo_connections = Table(
     ),
     Column("provider", String(32), nullable=False),
     Column("repo", String(256), nullable=False),
-    Column("token_ciphertext", Text, nullable=False),
-    Column("token_hint", String(16), nullable=False),
+    Column("installation_id", BigInteger, nullable=True),
+    Column("github_repo_id", BigInteger, nullable=True),
     Column("enabled", Boolean, nullable=False),
     Column("poll_interval_seconds", Integer, nullable=False),
     Column("last_polled_at", DateTime(timezone=True), nullable=True),
     Column("last_error", Text, nullable=True),
     Column("created_at", DateTime(timezone=True), nullable=False),
     UniqueConstraint("project_id", name="uq_repo_connections_project"),
+    UniqueConstraint(
+        "installation_id",
+        "github_repo_id",
+        name="uq_repo_connections_installation_repo",
+    ),
 )
 
 

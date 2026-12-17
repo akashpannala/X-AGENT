@@ -24,6 +24,11 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     auto_ban_threshold: float = 0.9
 
+    github_app_id: str = ""
+    github_app_private_key_path: str = ""
+    github_app_slug: str = ""
+    dashboard_url: str = "http://localhost:5173"
+
     @property
     def allowed_origins(self) -> list[str]:
         return [item.strip() for item in self.cors_origins.split(",") if item.strip()]
