@@ -4,15 +4,15 @@ from fastapi.testclient import TestClient
 
 from test_api import (  # noqa: F401 - pytest fixtures imported for collection
     SERVICE_HEADERS,
+    USER_HEADERS,
     FakeSession,
     client,
     fake_session,
-    login,
 )
 
 
 def user_headers(test_client: TestClient) -> dict[str, str]:
-    return {"Authorization": f"Bearer {login(test_client)}"}
+    return USER_HEADERS
 
 
 def event_payload(**overrides: object) -> dict[str, object]:
@@ -47,13 +47,13 @@ def test_runtime_logs_hide_other_users_projects(
     )
     assert response.status_code == 404
     params = fake_session.statements[0].compile().params
-    assert "local-user" in params.values()
+    assert "test-user-123" in params.values()
 
 
 def test_runtime_logs_are_owner_scoped_and_filter_unexpired(
     client: TestClient, fake_session: FakeSession
 ) -> None:
-    fake_session.queue({"id": "project-1", "owner_id": "local-user"})
+    fake_session.queue({"id": "project-1", "owner_id": "test-user-123"})
     fake_session.queue(
         {
             "id": "log-1",

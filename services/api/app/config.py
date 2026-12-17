@@ -1,24 +1,25 @@
 from functools import lru_cache
 
+import logging
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+logger = logging.getLogger("cyberguardian.api")
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     database_url: str
-    local_password: str = ""
-    admin_password: str = ""
-    local_user_id: str = "local-user"
     service_token: str
-    session_secret: str = ""
+    session_secret: str
     session_ttl_seconds: int = 3600
     secret_encryption_key: str = ""
 
     auth_mode: str = "supabase"
-    supabase_url: str = ""
-    supabase_publishable_key: str = ""
-    supabase_secret_key: str = ""
+    supabase_url: str
+    supabase_publishable_key: str
+    supabase_secret_key: str
     supabase_jwt_secret: str = ""
     supabase_jwt_aud: str = "authenticated"
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"

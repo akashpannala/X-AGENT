@@ -45,7 +45,7 @@ def test_github_callback_connects_project(
         "app.routes.github_app.get_repository",
         lambda _repo, _token: {"id": 555, "full_name": "Owner/Name"},
     )
-    state = issue_github_state(settings, "project-1", "local-user", "owner/name")
+    state = issue_github_state(settings, "project-1", "test-user-123", "owner/name")
 
     response = client.get(callback_url(state), follow_redirects=False)
 
@@ -89,7 +89,7 @@ def test_github_callback_rejects_missing_installation(
     client: TestClient,
 ) -> None:
     state = issue_github_state(
-        get_settings(), "project-1", "local-user", "owner/name"
+        get_settings(), "project-1", "test-user-123", "owner/name"
     )
     response = client.get(
         f"/integrations/github/callback?state={state}",
@@ -102,7 +102,7 @@ def test_github_callback_rejects_changed_repository(
     client: TestClient, fake_session: FakeSession
 ) -> None:
     state = issue_github_state(
-        get_settings(), "project-1", "local-user", "other/repo"
+        get_settings(), "project-1", "test-user-123", "other/repo"
     )
     fake_session.queue(project_row())
     fake_session.queue(connection_row())
@@ -115,7 +115,7 @@ def test_github_callback_rejects_duplicate_connection(
     client: TestClient, fake_session: FakeSession, monkeypatch
 ) -> None:
     state = issue_github_state(
-        get_settings(), "project-1", "local-user", "owner/name"
+        get_settings(), "project-1", "test-user-123", "owner/name"
     )
     fake_session.queue(project_row())
     fake_session.queue(connection_row(installation_id=None, github_repo_id=None))
@@ -137,7 +137,7 @@ def test_github_callback_reports_github_verification_failure(
     client: TestClient, fake_session: FakeSession, monkeypatch
 ) -> None:
     state = issue_github_state(
-        get_settings(), "project-1", "local-user", "owner/name"
+        get_settings(), "project-1", "test-user-123", "owner/name"
     )
     fake_session.queue(project_row())
     fake_session.queue(connection_row(installation_id=None, github_repo_id=None))

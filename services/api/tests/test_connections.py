@@ -6,15 +6,15 @@ from app.github_app import GitHubAppError
 from app.routes.connections import normalize_repo
 from test_api import (  # noqa: F401 - pytest fixtures imported for collection
     SERVICE_HEADERS,
+    USER_HEADERS,
     FakeSession,
     client,
     fake_session,
-    login,
 )
 
 
 def user_headers(test_client: TestClient) -> dict[str, str]:
-    return {"Authorization": f"Bearer {login(test_client)}"}
+    return USER_HEADERS
 
 
 def test_normalize_repo_accepts_owner_and_url() -> None:
@@ -335,7 +335,7 @@ def test_reviews_require_user(client: TestClient) -> None:
 def test_get_review_not_found(
     client: TestClient, fake_session: FakeSession
 ) -> None:
-    fake_session.queue({"id": "p1", "owner_id": "local-user"})
+    fake_session.queue({"id": "p1", "owner_id": "test-user-123"})
     response = client.get(
         "/reviews/abc?project_id=p1", headers=user_headers(client)
     )

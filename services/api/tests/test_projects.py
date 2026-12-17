@@ -9,22 +9,22 @@ from app.crypto import decrypt_token
 from app.github_app import decode_github_state
 from test_api import (  # noqa: F401 - pytest fixtures imported for collection
     FakeSession,
+    USER_HEADERS,
     client,
     fake_session,
-    login,
 )
 
 NOW = datetime(2026, 12, 2, 10, 0, tzinfo=timezone.utc)
 
 
 def user_headers(test_client: TestClient) -> dict[str, str]:
-    return {"Authorization": f"Bearer {login(test_client)}"}
+    return USER_HEADERS
 
 
 def project_row(**overrides: object) -> dict[str, object]:
     row: dict[str, object] = {
         "id": "project-1",
-        "owner_id": "local-user",
+        "owner_id": "test-user-123",
         "name": "Demo shop",
         "site_url": "https://shop.example.com",
         "vercel_project_id": "prj_123",
@@ -82,7 +82,7 @@ def test_create_project_creates_disconnected_github_app_connection(
             "vercel_team_id": "team_1",
             "vercel_token": "vercel-secret-token",
         },
-        headers=user_headers(client),
+        headers=USER_HEADERS,
     )
     assert response.status_code == 201
     body = response.json()
@@ -103,7 +103,7 @@ def test_create_project_creates_disconnected_github_app_connection(
 
     project_params = fake_session.statements[0].compile().params
     connection_params = fake_session.statements[1].compile().params
-    assert project_params["owner_id"] == "local-user"
+    assert project_params["owner_id"] == "test-user-123"
     assert project_params["vercel_token_ciphertext"] != "vercel-secret-token"
     assert connection_params["project_id"] == project_params["id"]
     assert connection_params["provider"] == "github_app"
@@ -116,7 +116,7 @@ def test_create_project_creates_disconnected_github_app_connection(
 def test_create_project_rejects_invalid_inputs(
     client: TestClient, fake_session: FakeSession
 ) -> None:
-    headers = user_headers(client)
+    headers = USER_HEADERS
     bad_repo = client.post(
         "/projects",
         json={"name": "Demo", "repo": "not a repo"},
@@ -151,7 +151,7 @@ def test_list_projects_is_owner_scoped_and_hides_tokens(
 ) -> None:
     fake_session.queue(project_row())
     fake_session.queue(connection_row())
-    response = client.get("/projects", headers=user_headers(client))
+    response = client.get("/projects", headers=USER_HEADERS)
     assert response.status_code == 200
     body = response.json()
     assert len(body) == 1
@@ -169,10 +169,10 @@ def test_list_projects_is_owner_scoped_and_hides_tokens(
 def test_get_project_hides_other_users_projects(
     client: TestClient, fake_session: FakeSession
 ) -> None:
-    response = client.get("/projects/other-project", headers=user_headers(client))
+    response = client.get("/projects/other-project", headers=USER_HEADERS)
     assert response.status_code == 404
     params = fake_session.statements[0].compile().params
-    assert "local-user" in params.values()
+    assert "test-user-123" in params.values()
     assert "other-project" in params.values()
 
 
@@ -187,7 +187,7 @@ def test_patch_project_preserves_blank_tokens(
             "name": "Renamed shop",
             "vercel_token": "",
         },
-        headers=user_headers(client),
+        headers=USER_HEADERS,
     )
     assert response.status_code == 200
     body = response.json()
@@ -209,7 +209,7 @@ def test_patch_project_rotates_vercel_token(
     response = client.patch(
         "/projects/project-1",
         json={"vercel_token": "vercel-new-token"},
-        headers=user_headers(client),
+        headers=USER_HEADERS,
     )
     assert response.status_code == 200
     body = response.json()
@@ -232,7 +232,7 @@ def test_patch_repo_resets_github_app_connection(
     response = client.patch(
         "/projects/project-1",
         json={"repo": "new-owner/new-repo"},
-        headers=user_headers(client),
+        headers=USER_HEADERS,
     )
     assert response.status_code == 200
     body = response.json()
@@ -259,7 +259,7 @@ def test_patch_project_can_clear_vercel_configuration(
     response = client.patch(
         "/projects/project-1",
         json={"vercel_project_id": None},
-        headers=user_headers(client),
+        headers=USER_HEADERS,
     )
     assert response.status_code == 200
     body = response.json()
@@ -283,7 +283,7 @@ def test_patch_project_requires_token_for_new_vercel_project(
     response = client.patch(
         "/projects/project-1",
         json={"vercel_project_id": "prj_new"},
-        headers=user_headers(client),
+        headers=USER_HEADERS,
     )
     assert response.status_code == 422
     assert fake_session.committed is False
@@ -295,7 +295,7 @@ def test_patch_project_hides_other_users_projects(
     response = client.patch(
         "/projects/project-1",
         json={"name": "Hijacked"},
-        headers=user_headers(client),
+        headers=USER_HEADERS,
     )
     assert response.status_code == 404
     assert fake_session.committed is False
@@ -319,7 +319,7 @@ def test_check_project_repo_uses_installation_token(
     monkeypatch.setattr("app.routes.projects.mint_installation_token", fake_mint)
     monkeypatch.setattr("app.routes.projects.verify_github", fake_verify)
     response = client.post(
-        "/projects/project-1/check-repo", headers=user_headers(client)
+        "/projects/project-1/check-repo", headers=USER_HEADERS
     )
     assert response.status_code == 200
     assert response.json()["ok"] is True
@@ -336,7 +336,7 @@ def test_check_project_repo_reports_missing_installation(
         connection_row(installation_id=None, github_repo_id=None, enabled=False)
     )
     response = client.post(
-        "/projects/project-1/check-repo", headers=user_headers(client)
+        "/projects/project-1/check-repo", headers=USER_HEADERS
     )
     assert response.status_code == 200
     assert response.json()["ok"] is False
@@ -347,11 +347,11 @@ def test_check_project_repo_hides_other_users_projects(
     client: TestClient, fake_session: FakeSession
 ) -> None:
     response = client.post(
-        "/projects/project-1/check-repo", headers=user_headers(client)
+        "/projects/project-1/check-repo", headers=USER_HEADERS
     )
     assert response.status_code == 404
     params = fake_session.statements[0].compile().params
-    assert "local-user" in params.values()
+    assert "test-user-123" in params.values()
 
 
 def test_github_install_returns_signed_app_url(
@@ -360,7 +360,7 @@ def test_github_install_returns_signed_app_url(
     fake_session.queue(project_row())
     fake_session.queue(connection_row())
     response = client.post(
-        "/projects/project-1/github/install", headers=user_headers(client)
+        "/projects/project-1/github/install", headers=USER_HEADERS
     )
     assert response.status_code == 200
     url = response.json()["url"]
@@ -371,7 +371,7 @@ def test_github_install_returns_signed_app_url(
     decoded = decode_github_state(get_settings(), state)
     assert decoded == {
         "project_id": "project-1",
-        "user_id": "local-user",
+        "user_id": "test-user-123",
         "repo": "owner/name",
     }
 
@@ -382,7 +382,7 @@ def test_github_disconnect_clears_installation(
     fake_session.queue(project_row())
     fake_session.queue(connection_row())
     response = client.post(
-        "/projects/project-1/github/disconnect", headers=user_headers(client)
+        "/projects/project-1/github/disconnect", headers=USER_HEADERS
     )
     assert response.status_code == 200
     body = response.json()

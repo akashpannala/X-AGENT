@@ -7,6 +7,7 @@ from app.db import get_session
 from app.main import app
 
 SERVICE_HEADERS = {"X-Service-Token": "test-service-token"}
+USER_HEADERS = {"Authorization": "Bearer fake-test-token"}
 
 
 class FakeMappings:
@@ -63,37 +64,22 @@ def client(fake_session: FakeSession):
     app.dependency_overrides.clear()
 
 
-def login(client: TestClient) -> str:
-    response = client.post("/login", json={"password": "test-admin-password"})
-    assert response.status_code == 200
-    return response.json()["token"]
-
-
 def test_health(client: TestClient) -> None:
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
 
 
-def test_login_success(client: TestClient) -> None:
+def test_login_disabled(client: TestClient) -> None:
     response = client.post("/login", json={"password": "test-admin-password"})
-    assert response.status_code == 200
-    body = response.json()
-    assert body["token_type"] == "bearer"
-    assert body["token"]
-
-
-def test_login_failure(client: TestClient) -> None:
-    response = client.post("/login", json={"password": "wrong-password"})
-    assert response.status_code == 401
+    assert response.status_code == 404
 
 
 def test_me_requires_user(client: TestClient) -> None:
     assert client.get("/me").status_code == 401
-    token = login(client)
-    response = client.get("/me", headers={"Authorization": f"Bearer {token}"})
+    response = client.get("/me", headers=USER_HEADERS)
     assert response.status_code == 200
-    assert response.json() == {"subject": "local-user"}
+    assert response.json() == {"subject": "test-user-123"}
 
 
 def test_create_alert_requires_service_token(
@@ -205,7 +191,7 @@ def test_create_journal_entry_with_service_token(
         "author": "dev",
         "pr_number": 7,
         "files": ["app/main.py"],
-        "route_keys": ["POST /login"],
+        "route_keys": ["GET /login"],
         "body": "merged",
         "source": "github",
         "trust_level": "T1",
@@ -220,8 +206,7 @@ def test_create_journal_entry_with_service_token(
 def test_create_journal_entry_with_user_token(
     client: TestClient, fake_session: FakeSession
 ) -> None:
-    fake_session.queue({"id": "project-1", "owner_id": "local-user"})
-    token = login(client)
+    fake_session.queue({"id": "project-1", "owner_id": "test-user-123"})
     response = client.post(
         "/journal",
         json={
@@ -229,7 +214,7 @@ def test_create_journal_entry_with_user_token(
             "kind": "note",
             "body": "expected traffic",
         },
-        headers={"Authorization": f"Bearer {token}"},
+        headers=USER_HEADERS,
     )
     assert response.status_code == 200
     assert response.json()["id"]

@@ -10,18 +10,18 @@ from app.auth import decode_supabase_token, require_user
 from app.config import Settings
 from app.memory import hash_embedding
 from app.routes.enforcement import should_auto_ban
-from test_api import SERVICE_HEADERS, FakeSession, client, fake_session, login
+from test_api import SERVICE_HEADERS, USER_HEADERS, FakeSession, client, fake_session
 
 
 def admin_headers(test_client: TestClient) -> dict[str, str]:
-    return {"Authorization": f"Bearer {login(test_client)}"}
+    return USER_HEADERS
 
 
 def test_reports_start_empty_and_require_user(
     client: TestClient, fake_session: FakeSession
 ) -> None:
     assert client.get("/reports?project_id=p1").status_code == 401
-    fake_session.queue({"id": "p1", "owner_id": "local-user"})
+    fake_session.queue({"id": "p1", "owner_id": "test-user-123"})
     response = client.get("/reports?project_id=p1", headers=admin_headers(client))
     assert response.status_code == 200
     assert response.json() == []
@@ -61,7 +61,7 @@ def test_internal_agent_run_is_project_scoped(
         "alert_id": "a1",
         "agent": "report_workflow",
         "input": {},
-        "output": {"status": "stub_no_report"},
+        "output": {"status": "no_report"},
     }
     fake_session.queue({"id": "a1"})
     response = client.post("/internal/agent-runs", json=payload, headers=SERVICE_HEADERS)
