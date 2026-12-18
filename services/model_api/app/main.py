@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import logging
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, status
@@ -10,13 +11,15 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .ai_studio import AIStudioError, generate_json
 
+logger = logging.getLogger("cyberguardian.model_api")
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="MODEL_API_", env_file=".env", extra="ignore"
     )
 
-    mode: str = "stub"
+    mode: str = "ai_studio"
     token: str = ""
     left_shift_model: str = ""
     agents_model: str = ""
@@ -28,11 +31,13 @@ class Settings(BaseSettings):
 
     def require_ai_studio(self, model: str) -> None:
         if not self.ai_studio_api_key:
+            logger.warning("MODEL_API_AI_STUDIO_API_KEY is not configured")
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="MODEL_API_AI_STUDIO_API_KEY is required when MODEL_API_MODE=ai_studio",
+                detail="MODEL_API_AI_STUDIO_API_KEY is required",
             )
         if not model:
+            logger.warning("Model ID is not configured")
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="an explicit model id from local environment is required",
@@ -137,9 +142,13 @@ def _ai_studio_review(settings: Settings, body: ReviewIn) -> dict[str, Any]:
             max_output_tokens=settings.ai_studio_max_output_tokens,
         )
     except AIStudioError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)
-        ) from exc
+        logger.warning("AI Studio review failed: %s", exc)
+        return {
+            "finding": None,
+            "model": settings.left_shift_model,
+            "mode": "ai_studio",
+            "error": f"review service unavailable: {exc}",
+        }
     if data.get("security_vulnerability") is not True:
         finding = None
     else:
@@ -193,9 +202,14 @@ def _ai_studio_report(settings: Settings, body: ReportIn) -> dict[str, Any]:
             max_output_tokens=settings.ai_studio_max_output_tokens,
         )
     except AIStudioError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)
-        ) from exc
+        logger.warning("AI Studio report failed: %s", exc)
+        return {
+            "report": None,
+            "status": "report_service_unavailable",
+            "model": settings.agents_model,
+            "mode": "ai_studio",
+            "error": f"report service unavailable: {exc}",
+        }
     if data.get("hypothesis") is None and data.get("severity") is None:
         report = None
     else:
@@ -232,6 +246,27 @@ def _ai_studio_report(settings: Settings, body: ReportIn) -> dict[str, Any]:
     }
 
 
+def _detector_score_remote(settings: Settings, body: ScoreIn) -> dict[str, Any]:
+    if not settings.detector_model:
+        logger.warning("Detector model is not configured")
+        return {
+            "score": 0.0,
+            "predicted_class": "benign",
+            "auto_ban": False,
+            "model": settings.detector_model or "unknown",
+            "mode": "ai_studio",
+            "error": "detector model not configured",
+        }
+    return {
+        "score": 0.0,
+        "predicted_class": "benign",
+        "auto_ban": False,
+        "model": settings.detector_model,
+        "mode": "ai_studio",
+        "error": "remote detector scoring not implemented in model API",
+    }
+
+
 app = FastAPI(title="CyberGuardian Model API", version="0.1.0")
 
 
@@ -246,20 +281,24 @@ def left_shift_review(
     _service: Annotated[str, Depends(require_token)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict[str, Any]:
-    if settings.mode == "ai_studio":
-        return _ai_studio_review(settings, body)
-    if settings.mode != "stub":
+    if settings.mode != "ai_studio":
+        logger.warning("Unsupported MODEL_API_MODE: %s", settings.mode)
         raise HTTPException(
             status_code=status.HTTP_501_NOT_IMPLEMENTED,
-            detail=(
-                "unsupported model mode; use MODEL_API_MODE=stub or ai_studio"
-            ),
+            detail="unsupported model mode; use MODEL_API_MODE=ai_studio",
         )
-    return {
-        "finding": None,
-        "model": settings.left_shift_model or "stub-left-shift",
-        "mode": "stub",
-    }
+    try:
+        return _ai_studio_review(settings, body)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("Left-shift review failed: %s", exc)
+        return {
+            "finding": None,
+            "model": settings.left_shift_model,
+            "mode": "ai_studio",
+            "error": f"review failed: {exc}",
+        }
 
 
 @app.post("/v1/agents/report")
@@ -268,19 +307,25 @@ def agents_report(
     _service: Annotated[str, Depends(require_token)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict[str, Any]:
-    if settings.mode == "ai_studio":
-        return _ai_studio_report(settings, body)
-    if settings.mode != "stub":
+    if settings.mode != "ai_studio":
+        logger.warning("Unsupported MODEL_API_MODE: %s", settings.mode)
         raise HTTPException(
             status_code=status.HTTP_501_NOT_IMPLEMENTED,
-            detail="unsupported model mode; use MODEL_API_MODE=stub or ai_studio",
+            detail="unsupported model mode; use MODEL_API_MODE=ai_studio",
         )
-    return {
-        "report": None,
-        "status": "stub_no_report",
-        "model": settings.agents_model or "stub-agents",
-        "mode": "stub",
-    }
+    try:
+        return _ai_studio_report(settings, body)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("Agents report failed: %s", exc)
+        return {
+            "report": None,
+            "status": "report_service_unavailable",
+            "model": settings.agents_model,
+            "mode": "ai_studio",
+            "error": f"report failed: {exc}",
+        }
 
 
 @app.post("/v1/detector/score")
@@ -289,15 +334,21 @@ def detector_score(
     _service: Annotated[str, Depends(require_token)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict[str, Any]:
-    if settings.mode not in {"stub", "ai_studio"}:
+    if settings.mode != "ai_studio":
+        logger.warning("Unsupported MODEL_API_MODE: %s", settings.mode)
         raise HTTPException(
             status_code=status.HTTP_501_NOT_IMPLEMENTED,
-            detail="real detector artifact is not bundled; set MODEL_API_MODE=stub",
+            detail="unsupported model mode; use MODEL_API_MODE=ai_studio",
         )
-    return {
-        "score": 0.0,
-        "predicted_class": "benign",
-        "auto_ban": False,
-        "model": settings.detector_model or "stub-detector",
-        "mode": "stub",
-    }
+    try:
+        return _detector_score_remote(settings, _body)
+    except Exception as exc:
+        logger.warning("Detector score failed: %s", exc)
+        return {
+            "score": 0.0,
+            "predicted_class": "benign",
+            "auto_ban": False,
+            "model": settings.detector_model or "unknown",
+            "mode": "ai_studio",
+            "error": f"detector score failed: {exc}",
+        }

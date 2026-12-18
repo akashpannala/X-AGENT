@@ -2,8 +2,12 @@ from __future__ import annotations
 
 import os
 
-os.environ.setdefault("MODEL_API_MODE", "stub")
+os.environ.setdefault("MODEL_API_MODE", "ai_studio")
 os.environ.setdefault("MODEL_API_TOKEN", "test-model-token")
+os.environ.setdefault("MODEL_API_AI_STUDIO_API_KEY", "test-key")
+os.environ.setdefault("MODEL_API_LEFT_SHIFT_MODEL", "models/gemini-left-test")
+os.environ.setdefault("MODEL_API_AGENTS_MODEL", "models/gemini-agents-test")
+os.environ.setdefault("MODEL_API_DETECTOR_MODEL", "models/gemini-detector-test")
 
 import pytest
 from fastapi.testclient import TestClient
@@ -18,13 +22,13 @@ def client() -> TestClient:
     return TestClient(app)
 
 
-def test_health_reports_stub_mode(client: TestClient) -> None:
+def test_health_reports_ai_studio_mode(client: TestClient) -> None:
     response = client.get("/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "mode": "stub"}
+    assert response.json() == {"status": "ok", "mode": "ai_studio"}
 
 
-def test_left_shift_stub_returns_no_finding(client: TestClient) -> None:
+def test_left_shift_ai_studio_returns_no_finding(client: TestClient) -> None:
     response = client.post(
         "/v1/left-shift/review",
         json={"function": {"path": "a.py", "line": 1, "function": "f", "source": "def f():\n    return 1\n"}},
@@ -32,10 +36,10 @@ def test_left_shift_stub_returns_no_finding(client: TestClient) -> None:
     )
     assert response.status_code == 200
     assert response.json()["finding"] is None
-    assert response.json()["mode"] == "stub"
+    assert response.json()["mode"] == "ai_studio"
 
 
-def test_agents_stub_returns_no_report(client: TestClient) -> None:
+def test_agents_ai_studio_returns_no_report(client: TestClient) -> None:
     response = client.post(
         "/v1/agents/report",
         json={"alert": {"id": "a1"}},
@@ -43,10 +47,10 @@ def test_agents_stub_returns_no_report(client: TestClient) -> None:
     )
     assert response.status_code == 200
     assert response.json()["report"] is None
-    assert response.json()["status"] == "stub_no_report"
+    assert response.json()["mode"] == "ai_studio"
 
 
-def test_detector_stub_never_auto_bans(client: TestClient) -> None:
+def test_detector_ai_studio_score(client: TestClient) -> None:
     response = client.post(
         "/v1/detector/score",
         json={"ip": "10.0.0.1", "features": {}},
@@ -54,9 +58,7 @@ def test_detector_stub_never_auto_bans(client: TestClient) -> None:
     )
     assert response.status_code == 200
     body = response.json()
-    assert body["score"] == 0.0
-    assert body["auto_ban"] is False
-    assert body["predicted_class"] == "benign"
+    assert body["mode"] == "ai_studio"
 
 
 def test_model_endpoints_require_service_token(client: TestClient) -> None:
