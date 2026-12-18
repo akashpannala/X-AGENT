@@ -9,7 +9,6 @@ from app.reviewer import Reviewer
 
 from . import repo as workspace
 from .api import ApiClient
-from .crypto import decrypt_token
 from .merge import build_merge_payloads, snapshot_at
 from .quality import run_ruff
 from .review import review_workspace
@@ -40,9 +39,13 @@ class Poller:
             lambda token, repo: GitHubClient(token=token, repo=repo)
         )
 
-    def run_once(self, *, force: bool = False) -> list[str]:
+    def run_once(
+        self, *, force: bool = False, connection_id: str | None = None
+    ) -> list[str]:
         errors: list[str] = []
         for connection in self.api.connections():
+            if connection_id is not None and connection.get("id") != connection_id:
+                continue
             if not connection.get("enabled", True):
                 continue
             project_id = str(connection.get("project_id") or "")
@@ -77,9 +80,7 @@ class Poller:
 
     def _poll(self, connection: dict[str, Any]) -> None:
         project_id = str(connection["project_id"])
-        token = decrypt_token(
-            connection["token_ciphertext"], self.settings.shared_secret
-        )
+        token = self.api.installation_token(project_id, connection["id"])
         repo = connection["repo"]
         client = self._github(token, repo)
         path = workspace.ensure_repo(

@@ -54,6 +54,55 @@ class ApiClient:
             {"project_id": project_id, "error": error},
         )
 
+    def lookup_connection(
+        self, installation_id: int, repository_id: int
+    ) -> dict[str, Any] | None:
+        query = urllib.parse.urlencode(
+            {
+                "installation_id": installation_id,
+                "repository_id": repository_id,
+            }
+        )
+        return self._request("GET", f"/internal/connections/lookup?{query}")
+
+    def installation_token(self, project_id: str, connection_id: str) -> str:
+        payload = self._request(
+            "POST",
+            f"/internal/connections/{connection_id}/github-token",
+            {"project_id": project_id},
+        )
+        if not isinstance(payload, dict) or not payload.get("token"):
+            raise RuntimeError("API did not return a GitHub App installation token")
+        return str(payload["token"])
+
+    def set_installation_state(
+        self,
+        installation_id: int,
+        *,
+        enabled: bool,
+        error: str | None,
+        clear_mapping: bool = False,
+    ) -> None:
+        self._request(
+            "POST",
+            "/internal/connections/installation-state",
+            {
+                "installation_id": installation_id,
+                "enabled": enabled,
+                "error": error,
+                "clear_mapping": clear_mapping,
+            },
+        )
+
+    def disable_connection(
+        self, project_id: str, connection_id: str, error: str | None = None
+    ) -> None:
+        self._request(
+            "POST",
+            f"/internal/connections/{connection_id}/disable",
+            {"project_id": project_id, "error": error},
+        )
+
     def get_review(
         self, project_id: str, connection_id: str, pr_number: int
     ) -> dict[str, Any] | None:

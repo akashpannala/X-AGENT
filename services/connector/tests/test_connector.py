@@ -66,12 +66,17 @@ class FakeApi:
         self.snapshots: list[dict] = []
         self.journal: list[dict] = []
         self.polled: list[tuple[str, str | None]] = []
+        self.token_requests: list[tuple[str, str]] = []
 
     def connections(self):
         return [self._connection]
 
     def mark_polled(self, project_id, connection_id, error):
         self.polled.append((project_id, connection_id, error))
+
+    def installation_token(self, project_id, connection_id):
+        self.token_requests.append((project_id, connection_id))
+        return "token"
 
     def get_review(self, _project_id, _connection_id, _pr_number):
         return self._existing
@@ -106,8 +111,9 @@ def _connection(repo: str = "owner/name") -> dict:
         "id": "c1",
         "project_id": "proj-1",
         "repo": repo,
+        "installation_id": 9001,
+        "github_repo_id": 555,
         "enabled": True,
-        "token_ciphertext": "cipher",
         "poll_interval_seconds": 1800,
         "last_polled_at": None,
         "created_at": "2020-01-01T00:00:00+00:00",
@@ -119,7 +125,6 @@ def _settings(tmp_path: Path) -> Settings:
         work_dir=str(tmp_path),
         quality=False,
         threshold=0.5,
-        secret_encryption_key="secret",
     )
 
 
@@ -151,7 +156,6 @@ def test_force_run_once_bypasses_poll_interval(tmp_path: Path, monkeypatch) -> N
     connection = _connection()
     connection["last_polled_at"] = datetime.now(timezone.utc).isoformat()
     api = FakeApi(connection)
-    monkeypatch.setattr("connector.poller.decrypt_token", lambda _c, _s: "token")
     monkeypatch.setattr(
         "connector.poller.workspace.ensure_repo", lambda *a, **k: tmp_path
     )
@@ -167,6 +171,7 @@ def test_force_run_once_bypasses_poll_interval(tmp_path: Path, monkeypatch) -> N
 
     assert poller.run_once(force=True) == []
     assert api.polled == [("proj-1", "c1", None)]
+    assert api.token_requests == [("proj-1", "c1")]
 
 
 def test_poller_reviews_open_pull(tmp_path: Path, monkeypatch) -> None:
@@ -182,7 +187,6 @@ def test_poller_reviews_open_pull(tmp_path: Path, monkeypatch) -> None:
             }
         ],
     )
-    monkeypatch.setattr("connector.poller.decrypt_token", lambda _c, _s: "token")
     monkeypatch.setattr(
         "connector.poller.workspace.ensure_repo", lambda *a, **k: repo
     )
@@ -209,7 +213,6 @@ def test_poller_skips_already_reviewed_head(tmp_path: Path, monkeypatch) -> None
     repo = _write_repo(tmp_path)
     api = FakeApi(_connection(), existing_review={"head_sha": "headsha"})
     github = FakeGithub(open_pulls=[{"number": 5, "head": {"sha": "headsha"}}])
-    monkeypatch.setattr("connector.poller.decrypt_token", lambda _c, _s: "token")
     monkeypatch.setattr(
         "connector.poller.workspace.ensure_repo", lambda *a, **k: repo
     )
@@ -243,7 +246,6 @@ def test_poller_records_merge(tmp_path: Path, monkeypatch) -> None:
             "user": {"login": "dev"},
         },
     )
-    monkeypatch.setattr("connector.poller.decrypt_token", lambda _c, _s: "token")
     monkeypatch.setattr(
         "connector.poller.workspace.ensure_repo", lambda *a, **k: repo
     )
@@ -272,7 +274,6 @@ def test_poller_skips_old_merges(tmp_path: Path, monkeypatch) -> None:
     github = FakeGithub(
         closed_pulls=[{"number": 5, "merged_at": "2000-01-01T00:00:00+00:00"}]
     )
-    monkeypatch.setattr("connector.poller.decrypt_token", lambda _c, _s: "token")
     monkeypatch.setattr(
         "connector.poller.workspace.ensure_repo", lambda *a, **k: repo
     )

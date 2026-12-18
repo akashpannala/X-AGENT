@@ -34,7 +34,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--serve",
         action="store_true",
-        help="run the trigger HTTP server instead of polling",
+        help="run the GitHub App webhook HTTP server instead of polling",
     )
     args = parser.parse_args(argv)
 

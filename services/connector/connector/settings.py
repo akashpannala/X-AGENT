@@ -10,8 +10,7 @@ class Settings(BaseSettings):
 
     api_url: str = "http://api:8000"
     service_token: str = ""
-    secret_encryption_key: str = ""
-    session_secret: str = ""
+    github_app_webhook_secret: str = ""
 
     reviewer: str = "http"
     model_api_url: str = "http://model-api:8100"
@@ -30,7 +29,3 @@ class Settings(BaseSettings):
     work_dir: str = "/var/lib/cyberguardian/repos"
     quality: bool = True
     ruff_timeout: int = 120
-
-    @property
-    def shared_secret(self) -> str:
-        return self.secret_encryption_key or self.session_secret
