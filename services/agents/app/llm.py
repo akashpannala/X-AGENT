@@ -10,15 +10,8 @@ class Message:
 
 
 class LLMBackend(ABC):
-    """One swappable interface for every local model the agents use."""
+    """Interface for the LLM backend used by agents."""
 
     @abstractmethod
     def generate(self, messages: Sequence[Message]) -> str:
         raise NotImplementedError
-
-
-class NullLLM(LLMBackend):
-    """Placeholder until a local model runtime is chosen in S6."""
-
-    def generate(self, messages: Sequence[Message]) -> str:
-        raise NotImplementedError("No local LLM backend is configured yet")
