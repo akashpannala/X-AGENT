@@ -2,8 +2,9 @@ export interface Project {
   id: string;
   name: string;
   repo: string | null;
-  github_token_hint: string | null;
+  github_installed: boolean;
   github_connected: boolean;
+  github_error: string | null;
   site_url: string | null;
   vercel_project_id: string | null;
   vercel_team_id: string | null;
@@ -19,7 +20,6 @@ export interface Project {
 export interface ProjectCreateInput {
   name: string;
   repo: string;
-  github_token: string;
   site_url?: string;
   vercel_project_id?: string;
   vercel_team_id?: string;
@@ -29,7 +29,6 @@ export interface ProjectCreateInput {
 export interface ProjectUpdateInput {
   name?: string;
   repo?: string;
-  github_token?: string;
   site_url?: string | null;
   vercel_project_id?: string | null;
   vercel_team_id?: string | null;
@@ -294,6 +293,27 @@ export function checkProjectRepo(
 ): Promise<RepoCheckResult> {
   return requestJson<RepoCheckResult>(
     `/projects/${encodeURIComponent(projectId)}/check-repo`,
+    token,
+    { method: "POST" },
+  );
+}
+export function startGithubInstall(
+  token: string,
+  projectId: string,
+): Promise<{ url: string }> {
+  return requestJson<{ url: string }>(
+    `/projects/${encodeURIComponent(projectId)}/github/install`,
+    token,
+    { method: "POST" },
+  );
+}
+
+export function disconnectGithub(
+  token: string,
+  projectId: string,
+): Promise<Project> {
+  return requestJson<Project>(
+    `/projects/${encodeURIComponent(projectId)}/github/disconnect`,
     token,
     { method: "POST" },
   );

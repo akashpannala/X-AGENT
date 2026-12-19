@@ -9,8 +9,10 @@ import { Text } from "@astryxdesign/core/Text";
 import {
   checkProjectRepo,
   createProject,
+  disconnectGithub,
   listProjects,
   login,
+  startGithubInstall,
   updateProject,
   type Project,
   type ProjectCreateInput,
@@ -25,7 +27,6 @@ const LEGACY_TOKEN_KEY = "cyberguardian.admin.token";
 interface ProjectFormState {
   name: string;
   repo: string;
-  githubToken: string;
   siteUrl: string;
   vercelProjectId: string;
   vercelTeamId: string;
@@ -35,7 +36,6 @@ interface ProjectFormState {
 const EMPTY_FORM: ProjectFormState = {
   name: "",
   repo: "",
-  githubToken: "",
   siteUrl: "",
   vercelProjectId: "",
   vercelTeamId: "",
@@ -46,7 +46,6 @@ function projectToForm(project: Project): ProjectFormState {
   return {
     name: project.name,
     repo: project.repo ?? "",
-    githubToken: "",
     siteUrl: project.site_url ?? "",
     vercelProjectId: project.vercel_project_id ?? "",
     vercelTeamId: project.vercel_team_id ?? "",
@@ -79,6 +78,7 @@ export default function App() {
   const [editing, setEditing] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [githubBusy, setGithubBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -104,6 +104,30 @@ export default function App() {
       void loadProjects(token);
     }
   }, [token]);
+
+  useEffect(() => {
+    if (!projects.length) return;
+    const params = new URLSearchParams(window.location.search);
+    const projectId = params.get("project");
+    const github = params.get("github");
+    if (!projectId && !github) return;
+    if (projectId) {
+      const project = projects.find((item) => item.id === projectId);
+      if (project) {
+        setSelectedId(project.id);
+        setEditForm(projectToForm(project));
+        setEditing(false);
+      }
+    }
+    if (github === "connected") {
+      setNotice(
+        "GitHub App connected. Webhooks will trigger reviews for new pull requests.",
+      );
+    } else if (github === "pending") {
+      setNotice("GitHub App installation is pending approval.");
+    }
+    window.history.replaceState({}, "", window.location.pathname);
+  }, [projects]);
 
   async function onSignIn(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -167,7 +191,6 @@ export default function App() {
       const payload: ProjectCreateInput = {
         name: createForm.name.trim(),
         repo: createForm.repo.trim(),
-        github_token: createForm.githubToken.trim(),
         site_url: clean(createForm.siteUrl),
         vercel_project_id: clean(createForm.vercelProjectId),
         vercel_team_id: clean(createForm.vercelTeamId),
@@ -180,6 +203,7 @@ export default function App() {
       const next = rows.find((item) => item.id === created.id) ?? created;
       setEditForm(projectToForm(next));
       setSelectedId(created.id);
+      setNotice("Project created. Install the GitHub App to connect the repository.");
     } catch (caught) {
       setError(errorText(caught));
     } finally {
@@ -201,8 +225,6 @@ export default function App() {
         vercel_project_id: editForm.vercelProjectId.trim() || null,
         vercel_team_id: editForm.vercelTeamId.trim() || null,
       };
-      const githubToken = clean(editForm.githubToken);
-      if (githubToken) payload.github_token = githubToken;
       const vercelToken = clean(editForm.vercelToken);
       if (vercelToken) payload.vercel_token = vercelToken;
       const updated = await updateProject(token, selectedProject.id, payload);
@@ -235,6 +257,39 @@ export default function App() {
     }
   }
 
+  async function onInstallGithub() {
+    if (!token || !selectedProject) return;
+    setGithubBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await startGithubInstall(token, selectedProject.id);
+      window.location.assign(result.url);
+    } catch (caught) {
+      setError(errorText(caught));
+      setGithubBusy(false);
+    }
+  }
+
+  async function onDisconnectGithub() {
+    if (!token || !selectedProject) return;
+    setGithubBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const updated = await disconnectGithub(token, selectedProject.id);
+      setProjects((rows) =>
+        rows.map((row) => (row.id === updated.id ? updated : row)),
+      );
+      setEditForm(projectToForm(updated));
+      setNotice("GitHub App disconnected from this project.");
+    } catch (caught) {
+      setError(errorText(caught));
+    } finally {
+      setGithubBusy(false);
+    }
+  }
+
   function renderProjectForm(
     form: ProjectFormState,
     setForm: (next: ProjectFormState) => void,
@@ -261,22 +316,6 @@ export default function App() {
               onChange={(event) => setForm({ ...form, repo: event.target.value })}
               placeholder="owner/name"
               required
-            />
-          </Stack>
-          <Stack gap={1}>
-            <label htmlFor={`${mode}-github-token`}>
-              GitHub bot token {mode === "edit" ? "(leave blank to keep)" : ""}
-            </label>
-            <input
-              id={`${mode}-github-token`}
-              type="password"
-              value={form.githubToken}
-              onChange={(event) =>
-                setForm({ ...form, githubToken: event.target.value })
-              }
-              placeholder={mode === "edit" ? "unchanged" : "github_pat_..."}
-              autoComplete="off"
-              required={mode === "create"}
             />
           </Stack>
           <Stack gap={1}>
@@ -332,7 +371,12 @@ export default function App() {
             />
           </Stack>
           <Text color="secondary">
-            Tokens are encrypted at rest, write-only, and never shown again.
+            {mode === "create"
+              ? "After creating the project, install the GitHub App from the project workspace."
+              : "Changing the repository disconnects the current GitHub App mapping."}
+          </Text>
+          <Text color="secondary">
+            Vercel tokens are encrypted at rest, write-only, and never shown again.
           </Text>
           <Stack direction="horizontal" gap={2}>
             <Button
@@ -451,10 +495,19 @@ export default function App() {
                 <Stack gap={2}>
                   <Text>
                     GitHub: {selectedProject.repo ?? "not connected"}
-                    {selectedProject.github_token_hint
-                      ? ` · token ${selectedProject.github_token_hint}`
-                      : ""}
                   </Text>
+                  <Text color="secondary">
+                    {selectedProject.github_connected
+                      ? "GitHub App connected"
+                      : selectedProject.github_installed
+                        ? "GitHub App installed but not connected"
+                        : "GitHub App not installed"}
+                  </Text>
+                  {selectedProject.github_error ? (
+                    <Text color="secondary">
+                      GitHub connection: {selectedProject.github_error}
+                    </Text>
+                  ) : null}
                   <Text color="secondary">
                     Site: {selectedProject.site_url ?? "not set"}
                     {selectedProject.vercel_project_id
@@ -476,6 +529,27 @@ export default function App() {
                     </Text>
                   ) : null}
                   <Stack direction="horizontal" gap={2}>
+                    {selectedProject.repo ? (
+                      <Button
+                        variant="primary"
+                        label={
+                          selectedProject.github_installed
+                            ? "Manage GitHub App"
+                            : "Install GitHub App"
+                        }
+                        onClick={() => void onInstallGithub()}
+                        isDisabled={githubBusy}
+                      />
+                    ) : null}
+                    {selectedProject.github_installed ||
+                    selectedProject.github_connected ? (
+                      <Button
+                        variant="secondary"
+                        label="Disconnect GitHub App"
+                        onClick={() => void onDisconnectGithub()}
+                        isDisabled={githubBusy}
+                      />
+                    ) : null}
                     <Button
                       variant="secondary"
                       label="Check repository"
@@ -526,7 +600,7 @@ export default function App() {
                 <Stack gap={2}>
                   <Text>No projects yet.</Text>
                   <Text color="secondary">
-                    Add a project with a GitHub repository and optional Vercel site configuration.
+                    Add a project with a GitHub repository and optional Vercel site configuration, then install the GitHub App from the project workspace.
                   </Text>
                 </Stack>
               </Card>
@@ -543,6 +617,11 @@ export default function App() {
                     />
                   </Stack>
                   <Text>{project.repo ?? "No repository"}</Text>
+                  <Text color="secondary">
+                    {project.github_connected
+                      ? "GitHub App connected"
+                      : "GitHub App not connected"}
+                  </Text>
                   <Text color="secondary">
                     {project.site_url ?? "No site URL"}
                     {project.vercel_project_id ? ` · Vercel ${project.vercel_project_id}` : ""}
