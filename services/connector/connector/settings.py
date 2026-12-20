@@ -12,7 +12,7 @@ class Settings(BaseSettings):
     service_token: str = ""
     github_app_webhook_secret: str = ""
 
-    reviewer: str = "http"
+    reviewer: str = "qwen"
     model_api_url: str = "http://model-api:8100"
     model_base_dir: str = "/models/base/qwen2.5-coder-1.5b-instruct"
     model_adapter_dir: str = "/models/cyberguardian-s2-export"

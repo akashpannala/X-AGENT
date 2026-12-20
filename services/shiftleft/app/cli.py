@@ -23,7 +23,7 @@ from .github import (
     merge_outcome,
     render_review_comment,
 )
-from .reviewer import NullReviewer, QwenSoftPromptReviewer, Reviewer
+from .reviewer import QwenSoftPromptReviewer, Reviewer
 from .snapshot import build_diff, build_snapshot
 from .writer import ApiWriter
 
@@ -35,8 +35,6 @@ def _read_diff(args: argparse.Namespace) -> str:
 
 
 def _build_reviewer(args: argparse.Namespace) -> Reviewer:
-    if args.reviewer == "null":
-        return NullReviewer()
     return QwenSoftPromptReviewer(
         base_dir=args.base_dir,
         adapter_dir=args.adapter_dir,
@@ -346,7 +344,7 @@ def build_parser() -> argparse.ArgumentParser:
     review.add_argument("--repo", default=".")
     review.add_argument("--diff", default="-")
     review.add_argument("--threshold", type=float, required=True)
-    review.add_argument("--reviewer", choices=["null", "qwen"], default="null")
+    review.add_argument("--reviewer", choices=["qwen"], default="qwen")
     review.add_argument("--base-dir", default="models/base/qwen2.5-coder-1.5b-instruct")
     review.add_argument("--adapter-dir", default="models/cyberguardian-s2-export")
     review.add_argument("--max-length", type=int, default=1024)

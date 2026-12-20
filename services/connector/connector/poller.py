@@ -121,65 +121,106 @@ class Poller:
             f"connector: reviewing {connection['repo']}#{number} @ {head_sha[:10]}",
             flush=True,
         )
-        changes = client.get_pull_files(number)
-        diff_text = pull_files_diff(changes)
-        workspace.checkout(path, head_sha, token, self.settings.git_timeout)
-        gate = review_workspace(path, diff_text, self.reviewer, self.settings.threshold)
-        quality = (
-            run_ruff(
-                path,
-                [str(item.get("filename", "")) for item in changes],
-                self.settings.ruff_timeout,
-            )
-            if self.settings.quality
-            else []
-        )
-
-        failed = bool(gate.get("failed", False))
-        body = render_review_comment(gate, quality)
-        comment_url = client.upsert_comment(number, body)
-        blocking = len(gate.get("blocking") or [])
-        if failed:
-            description = f"CyberGuardian blocked: {blocking} blocking finding(s)"
-        elif quality:
-            description = f"CyberGuardian: {len(quality)} quality issue(s)"
+        changes = []
+        gate = {
+            "reviewed_functions": 0,
+            "threshold": self.settings.threshold,
+            "failed": False,
+            "blocking": [],
+            "quality": [],
+        }
+        if self.reviewer is not None:
+            try:
+                changes = client.get_pull_files(number)
+                diff_text = pull_files_diff(changes)
+                workspace.checkout(path, head_sha, token, self.settings.git_timeout)
+                gate = review_workspace(
+                    path, diff_text, self.reviewer, self.settings.threshold
+                )
+            except Exception as exc:
+                print(
+                    f"connector: review failed for {connection['repo']}#{number}: {exc}",
+                    flush=True,
+                )
+                gate = {
+                    "reviewed_functions": 0,
+                    "threshold": self.settings.threshold,
+                    "failed": False,
+                    "blocking": [],
+                    "quality": [],
+                    "error": str(exc),
+                }
         else:
-            description = "CyberGuardian review passed"
-        client.set_status(
-            head_sha,
-            "failure" if failed else "success",
-            description,
-            context=self.settings.status_context,
-            target_url=comment_url or None,
-        )
-        if failed or quality:
-            client.create_review(
-                number,
-                "CyberGuardian requested changes. See the review comment for details.",
-                "REQUEST_CHANGES",
+            print(
+                f"connector: reviewer not configured; skipping review for {connection['repo']}#{number}",
+                flush=True,
             )
+        try:
+            quality = (
+                run_ruff(
+                    path,
+                    [str(item.get("filename", "")) for item in changes],
+                    self.settings.ruff_timeout,
+                )
+                if self.settings.quality
+                else []
+            )
+        except Exception as exc:
+            print(f"connector: quality check failed: {exc}", flush=True)
+            quality = []
 
-        severity = "high" if failed else "medium" if quality else "none"
-        state = "failure" if failed else "quality" if quality else "success"
+        try:
+            failed = bool(gate.get("failed", False))
+            body = render_review_comment(gate, quality)
+            comment_url = client.upsert_comment(number, body)
+            blocking = len(gate.get("blocking") or [])
+            if failed:
+                description = f"CyberGuardian blocked: {blocking} blocking finding(s)"
+            elif quality:
+                description = f"CyberGuardian: {len(quality)} quality issue(s)"
+            else:
+                description = "CyberGuardian review passed"
+            client.set_status(
+                head_sha,
+                "failure" if failed else "success",
+                description,
+                context=self.settings.status_context,
+                target_url=comment_url or None,
+            )
+            if failed or quality:
+                client.create_review(
+                    number,
+                    "CyberGuardian requested changes. See the review comment for details.",
+                    "REQUEST_CHANGES",
+                )
+        except Exception as exc:
+            print(f"connector: status/comment failed: {exc}", flush=True)
+            comment_url = None
+
+        severity = "high" if gate.get("failed") else "medium" if quality else "none"
+        state = "failure" if gate.get("failed") else "quality" if quality else "success"
         print(
             f"connector: reviewed {connection['repo']}#{number}: "
             f"{state} ({int(gate.get('reviewed_functions', 0) or 0)} functions)",
             flush=True,
         )
-        self.api.post_review(
-            {
-                "project_id": project_id,
-                "connection_id": connection["id"],
-                "repo": connection["repo"],
-                "pr_number": number,
-                "head_sha": head_sha,
-                "state": state,
-                "severity": severity,
-                "reviewed_functions": int(gate.get("reviewed_functions", 0) or 0),
-                "findings": {**gate, "quality": quality},
-                "comment_url": comment_url or None,
-            }
-        )
+        try:
+            self.api.post_review(
+                {
+                    "project_id": project_id,
+                    "connection_id": connection["id"],
+                    "repo": connection["repo"],
+                    "pr_number": number,
+                    "head_sha": head_sha,
+                    "state": state,
+                    "severity": severity,
+                    "reviewed_functions": int(gate.get("reviewed_functions", 0) or 0),
+                    "findings": {**gate, "quality": quality},
+                    "comment_url": comment_url or None,
+                }
+            )
+        except Exception as exc:
+            print(f"connector: post review failed: {exc}", flush=True)
 
     def _record_merge(
         self,

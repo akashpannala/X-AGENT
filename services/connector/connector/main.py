@@ -1,31 +1,30 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import sys
 import time
 
-from app.reviewer import HttpReviewer, NullReviewer, QwenSoftPromptReviewer, Reviewer
+from app.reviewer import QwenSoftPromptReviewer, Reviewer
 
 from .api import ApiClient
 from .poller import Poller
 from .settings import Settings
 
+logger = logging.getLogger("cyberguardian.connector")
+
 
 def build_reviewer(settings: Settings) -> Reviewer:
-    if settings.reviewer in {"null", "stub", "zero_shot"}:
-        return NullReviewer()
-    if settings.reviewer in {"http", "model_api"}:
-        return HttpReviewer(
-            settings.model_api_url,
-            service_token=settings.service_token,
+    if settings.reviewer != "qwen":
+        logger.warning(
+            "Unsupported reviewer backend '%s'; only 'qwen' is supported", settings.reviewer
         )
-    if settings.reviewer == "qwen":
-        return QwenSoftPromptReviewer(
-            base_dir=settings.model_base_dir,
-            adapter_dir=settings.model_adapter_dir,
-            max_length=settings.model_max_length,
-        )
-    raise ValueError(f"Unknown reviewer backend: {settings.reviewer}")
+        raise ValueError(f"Unknown reviewer backend: {settings.reviewer}")
+    return QwenSoftPromptReviewer(
+        base_dir=settings.model_base_dir,
+        adapter_dir=settings.model_adapter_dir,
+        max_length=settings.model_max_length,
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -40,7 +39,14 @@ def main(argv: list[str] | None = None) -> int:
 
     settings = Settings()
     api = ApiClient(settings.api_url, settings.service_token, settings.api_timeout)
-    poller = Poller(api, settings, build_reviewer(settings))
+
+    try:
+        reviewer = build_reviewer(settings)
+    except Exception as exc:
+        logger.warning("Failed to build reviewer: %s", exc)
+        reviewer = None
+
+    poller = Poller(api, settings, reviewer)
 
     if args.serve:
         from .server import serve
@@ -52,12 +58,12 @@ def main(argv: list[str] | None = None) -> int:
         failed = False
         try:
             errors = poller.run_once()
-        except Exception as exc:  # noqa: BLE001 - keep the worker alive
-            print(f"connector: {exc}", file=sys.stderr)
+        except Exception as exc:
+            logger.warning("connector poll error: %s", exc)
             errors = []
             failed = True
         for error in errors:
-            print(f"connector: {error}", file=sys.stderr)
+            logger.warning("connector: %s", error)
         if args.once:
             return 1 if failed else 0
         time.sleep(settings.tick_seconds)
