@@ -25,3 +25,6 @@ models/
 .DS_Store
 .idea/
 .vscode/
+
+# GitHub App private key
+deploy/github-app.pem

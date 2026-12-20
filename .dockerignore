@@ -13,3 +13,6 @@ deploy/.env
 data
 models
 assets
+
+# GitHub App private key
+deploy/github-app.pem

@@ -6,7 +6,7 @@ Target: a single Ubuntu EC2 instance running **one CyberGuardian application con
 - A **remote ML detector API** (separate persistent deployment) holding the trained detector artifact.
 - Optional **Google AI Studio (Gemini)** through the model gateway for reviewer/report calls.
 
-The app container runs nginx plus the built dashboard, FastAPI API, model gateway, connector trigger server, Vercel collector, agents worker, and detector worker. It contains no local database, no local detector model, no lab service, and no tunnel.
+The app container runs nginx plus the built dashboard, FastAPI API, model gateway, connector webhook server, Vercel collector, agents worker, and detector worker. It contains no local database, no local detector model, no lab service, and no tunnel.
 
 ## 1. Remote detector
 
@@ -51,7 +51,8 @@ Fill locally and never commit or paste into logs:
 - `DATABASE_URL` — Supabase Postgres pooled URL (session pooler when the direct host is IPv6-only); URL-encode special characters.
 - `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` (safe for the dashboard bundle), `SUPABASE_SECRET_KEY` (server only), and optional `SUPABASE_JWT_SECRET` for legacy HS256 projects.
 - `AUTH_MODE=supabase`. Create users manually in Supabase Auth with signup disabled; there is no admin role, and users only access projects they own.
-- Random `SERVICE_TOKEN`, `SESSION_SECRET`, and `SECRET_ENCRYPTION_KEY`. Keep `SECRET_ENCRYPTION_KEY` stable after storing repository/Vercel tokens.
+- Random `SERVICE_TOKEN`, `SESSION_SECRET`, and `SECRET_ENCRYPTION_KEY`. Keep `SECRET_ENCRYPTION_KEY` stable after storing Vercel tokens.
+- GitHub App credentials: `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_WEBHOOK_SECRET`, `GITHUB_APP_PRIVATE_KEY_PATH=/run/secrets/github-app.pem`, and `DASHBOARD_URL=https://<your-domain>`. In GitHub App settings use callback URL `https://<your-domain>/api/integrations/github/callback` and webhook URL `https://<your-domain>/hooks/github`. Grant Contents read, Pull requests read/write, Issues write, Commit statuses read/write, and Metadata read, and subscribe to `pull_request`, `installation`, and `installation_repositories`. Place the downloaded private key at `deploy/github-app.pem` with mode `600`; it is mounted read-only at `/run/secrets/github-app.pem` and excluded from git and images.
 - `DETECTOR_REMOTE_URL` and `DETECTOR_REMOTE_TOKEN` from step 1.
 - Optional: `MODEL_API_MODE=ai_studio`, `MODEL_API_AI_STUDIO_API_KEY`, `MODEL_API_LEFT_SHIFT_MODEL`, and `MODEL_API_AGENTS_MODEL`. Defaults are honest stubs; set explicit model IDs rather than guessing.
 - `COLLECTOR_MAX_IP_BLOCKS` — Vercel Firewall IP block capacity (10 Hobby, 40 Pro by default).
@@ -66,13 +67,13 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.yml ps
 docker compose --env-file deploy/.env -f deploy/docker-compose.yml logs -f app
 ```
 
-Open `http://<elastic-ip>/` and sign in with a Supabase user. Create a project with its GitHub repository/token and, for runtime collection, its Vercel project/team/token and site URL. The API runs `alembic upgrade head` against Supabase before starting.
+Open `http://<elastic-ip>/` and sign in with a Supabase user. Create a project with its GitHub repository, click **Install GitHub App** to authorize that repository, and, for runtime collection, add its Vercel project/team/token and site URL. The API runs `alembic upgrade head` against Supabase before starting.
 
-The container publishes only nginx on port 80 (`HTTP_PORT` overrides the host port). nginx serves the dashboard and proxies `/api/` to FastAPI and `/hooks/` to the connector trigger server.
+The container publishes only nginx on port 80 (`HTTP_PORT` overrides the host port). nginx serves the dashboard and proxies `/api/` to FastAPI and `/hooks/` to the connector webhook server.
 
 ## 6. TLS (recommended)
 
-Use HTTPS before connecting real GitHub tokens:
+Use HTTPS before installing the GitHub App:
 
 - **AWS ALB with an ACM certificate** terminating 443 and forwarding to the instance on port 80; restrict the instance security group to the ALB security group.
 - **Caddy on the host.** Set `HTTP_PORT=127.0.0.1:8080`, restart, and reverse proxy from Caddy:

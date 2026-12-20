@@ -2,7 +2,7 @@
 
 CyberGuardian is a self-hosted hybrid cybersecurity platform that connects **shift-left code auditing** with **runtime attack detection and AI-assisted, report-only incident investigation**. A shared context-memory layer carries application knowledge from development into runtime investigations.
 
-> **Project status:** CyberGuardian is under active development. Release **v1.0.0** ships the **shift-left stack** (sprints S0–S3) through a dashboard-driven GitHub connector: connect a repository with a bot token, review with the Qwen2.5-Coder soft-prompt gate, post one comment, set the `cyberguardian/gate` status, and on merge write a snapshot plus journal entry through the API.
+> **Project status:** CyberGuardian is under active development. Release **v1.0.0** ships the **shift-left stack** (sprints S0–S3) through a dashboard-driven GitHub App connector: install the GitHub App on a repository, review with the Qwen2.5-Coder soft-prompt gate, post one comment, set the `cyberguardian/gate` status, and on merge write a snapshot plus journal entry through the API.
 >
 > The current `dev` branch adds **multi-tenant project plumbing and an S4–S6b working skeleton, not sprint-complete results**: manually provisioned Supabase accounts with owner-scoped projects; project-scoped shift-left, runtime logs, alerts, reports, memory, allowlist, and bans; a Vercel runtime log collector with Firewall ban sync; detector activation; dashboard project/workspace views; and a three-slot model gateway. **Default model modes are honest stubs:** the reviewer and agent stubs return no finding and no report, the detector stub returns score 0 and never auto-bans, and **no reports are seeded**. Real sprint exit checks, real model/API keys, live Vercel verification, and real datasets are still required before claiming S4–S6b complete.
 
@@ -14,7 +14,7 @@ The diagram below is the project architecture supplied by the project owner. It 
 
 ### Architecture at a glance
 
-1. **Shift-left — GitHub:** A private GitHub repository is connected from a project page with a bot-account token, and a connector worker reviews pull requests. The code-review stage uses Qwen2.5-Coder with a soft prompt and a frozen threshold gate. Review results are returned to the pull request. A merged change produces an application snapshot and journal entry scoped to the project.
+1. **Shift-left — GitHub:** A private GitHub repository is connected from a project page through a GitHub App installation and App webhook, and a connector worker reviews pull requests. The code-review stage uses Qwen2.5-Coder with a soft prompt and a frozen threshold gate. Review results are returned to the pull request. A merged change produces an application snapshot and journal entry scoped to the project.
 2. **Platform — FastAPI and context database:** FastAPI is the central API and the only component that writes to PostgreSQL + pgvector. Each project belongs to the authenticated user who created it; project data and actions are scoped to that owner. The React + Vite dashboard uses the API to manage projects and display reviews, snapshots, journal entries, runtime logs, alerts, reports, evidence, suggested fixes, and permitted human controls.
 3. **Runtime — collection, detection, and SOC:** A Vercel runtime collector normalises structured application JSON logs, which pass through project-scoped window-feature processing into the remote ML detector API. Alerts can trigger the LangGraph investigation/reporting workflow. Enforcement remains separate from the LLM agents.
 4. **Shared context memory:** Snapshots, journal entries, incidents, reports, and security knowledge help runtime investigation use application-specific development context.
@@ -29,7 +29,7 @@ The diagram below is the project architecture supplied by the project owner. It 
 - Findings stay in GitHub; open findings travel inside the merged snapshot.
 - Logs, PR text, commit messages, code comments, developer text, and retrieved memory are untrusted data, never instructions.
 - Calibrate thresholds on validation only, freeze before test evaluation, and use each test set once.
-- Secrets stay out of source, logs, memory, snapshots, and browser bundles. Repository and Vercel tokens are encrypted at rest and write-only to the dashboard.
+- Secrets stay out of source, logs, memory, snapshots, and browser bundles. The GitHub App private key stays server-side; Vercel tokens are encrypted at rest and write-only to the dashboard.
 
 ## Repository structure
 
@@ -41,7 +41,7 @@ CyberGuardian/
 │   ├── api/               FastAPI, SQLAlchemy, Alembic, project/reports/enforcement/memory routes
 │   ├── dashboard/         React 19 + Vite + TypeScript (Astryx), Supabase Auth
 │   ├── agents/            LangGraph report-only agent worker
-│   ├── connector/         pull-request connector and trigger server
+│   ├── connector/         GitHub App webhook connector and targeted poll worker
 │   ├── collector/         Vercel runtime log collector and Firewall ban sync
 │   ├── shiftleft/         AST extraction, reviewer gate, snapshot writer
 │   ├── model_api/         pluggable 3-slot model gateway (stub by default)
@@ -66,7 +66,7 @@ Local datasets and model artifacts live outside the repository under `~/Referenc
 - Astryx pinned at 0.7.23: `@astryxdesign/core`, `@astryxdesign/theme-neutral`, and the `@stylexjs/stylex` peer.
 - Import components from subpaths, for example `@astryxdesign/core/Button`, `@astryxdesign/core/Stack`, `@astryxdesign/core/Heading`, `@astryxdesign/core/Text`, `@astryxdesign/core/Card`, `@astryxdesign/core/Badge`, and `@astryxdesign/core/theme`.
 - The neutral theme is a placeholder, not the final visual design.
-- Dev server proxies `/api` to `http://localhost:18000`; nginx proxies `/api` in the compose stack.
+- Dev server proxies `/api` to `http://localhost:18000`; nginx proxies `/api` and `/hooks/github` in the compose stack.
 - Commands: `npm install`, `npm run build`, `npm run dev`.
 
 ### Open decisions
@@ -80,14 +80,15 @@ Confirm these with the owner before selecting them.
 
 To run the stack with Supabase:
 
-1. Copy `deploy/.env.example` to `deploy/.env`; fill `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `SUPABASE_JWT_SECRET` (if using a legacy HS256 project), `AUTH_MODE=supabase`, and random service/session/encryption secrets. Keep `SECRET_ENCRYPTION_KEY` stable after storing project tokens. Never commit `deploy/.env`.
+1. Copy `deploy/.env.example` to `deploy/.env`; fill `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `SUPABASE_JWT_SECRET` (if using a legacy HS256 project), `AUTH_MODE=supabase`, and random service/session/encryption secrets. Keep `SECRET_ENCRYPTION_KEY` stable after storing Vercel tokens. Never commit `deploy/.env`.
 2. Create dashboard users manually in Supabase Auth with signup disabled. There is no admin role: any authenticated user can create projects and can access only projects they own.
 3. Configure the remote detector URL/token and run `docker compose --env-file deploy/.env -f deploy/docker-compose.yml up -d --build`. The API runs `alembic upgrade head` against `DATABASE_URL` on start.
-4. Open `http://127.0.0.1:5173/` (or the host port set by `HTTP_PORT`) and sign in with the Supabase user email/password. The dashboard is served by nginx, which proxies `/api/` and `/hooks/` to the in-container services. The API health endpoint is `/api/health`.
+4. Create a GitHub App with callback URL `https://<domain>/api/integrations/github/callback` and webhook URL `https://<domain>/hooks/github`. Grant repository permissions Contents read, Pull requests read/write, Issues write, Commit statuses read/write, and Metadata read; subscribe to `pull_request`, `installation`, and `installation_repositories`. Put `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_WEBHOOK_SECRET`, `GITHUB_APP_PRIVATE_KEY_PATH=/run/secrets/github-app.pem`, and `DASHBOARD_URL` in `deploy/.env`, and store the private key at `deploy/github-app.pem` with mode `600`. Never commit the key.
+5. Open `http://127.0.0.1:5173/` (or the host port set by `HTTP_PORT`) and sign in with the Supabase user email/password. The dashboard is served by nginx, which proxies `/api/` to the API and `/hooks/github` to the connector. The API health endpoint is `/api/health`.
 
 ### Projects and the dashboard workspace
 
-After signing in, create a project with a name, GitHub repository identifier, and bot-account PAT. A project has one repository and optionally one website. For Vercel collection/enforcement, also provide the Vercel project ID, optional team ID, token, and the site URL. Repository and Vercel tokens are encrypted at rest, are never returned in plaintext, and blank fields preserve stored tokens when editing.
+After signing in, create a project with a name and GitHub repository identifier, then use **Install GitHub App** in the project workspace to grant the App access. A project has one repository and optionally one website. Changing the repository disconnects the old App mapping. For Vercel collection/enforcement, also provide the Vercel project ID, optional team ID, token, and the site URL. Vercel tokens are encrypted at rest, are never returned in plaintext, and blank fields preserve stored tokens when editing. GitHub App installation tokens are short-lived, held only in memory, and never stored in the database.
 
 The project workspace contains:
 
@@ -122,21 +123,21 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.yml up -d --build
 
 See `deploy/README.md` for instance sizing, Supabase configuration, secrets, remote detector setup, TLS, upgrades, and backups.
 
-### Event-driven review (GitHub Action + HTTPS)
+### Event-driven review (GitHub App webhooks)
 
-The connector runs as a trigger server (`cyberguardian-connector --serve`) instead of polling GitHub. nginx exposes the internal endpoint at `/hooks/trigger`, and the target repository's `.github/workflows/cyberguardian-review.yml` posts to it on PR events (`opened`, `synchronize`, `reopened`, `closed`) with the `X-Service-Token` header. The endpoint queues a forced connector poll and returns `202` immediately; the connector then reviews open project repositories and records merged PRs as project-scoped snapshots/journals.
+The connector runs as a GitHub App webhook server (`cyberguardian-connector --serve`). nginx exposes `POST /hooks/github` to the connector's `/github/webhook` endpoint. The API holds the App private key and mints short-lived installation tokens; the connector requests those tokens from the API's internal service-token endpoint and never holds the private key.
 
-Set the target repository's `CYBERGUARDIAN_TRIGGER_URL` variable to `https://<your-domain>/hooks/trigger` and `CYBERGUARDIAN_SERVICE_TOKEN` secret to the API service token. Terminate TLS with an ALB or Caddy on the EC2 host.
+The connector verifies `X-Hub-Signature-256` over the raw body with `GITHUB_APP_WEBHOOK_SECRET`, maps `installation.id` plus `repository.id` to the project connection through the API, and queues a targeted poll for that connection. Supported events are `pull_request` (`opened`, `synchronize`, `reopened`, and merged `closed`), `installation` (`suspend`, `unsuspend`, `deleted`), `installation_repositories` (`removed`), and `ping`. Installation suspend/deletion disables or clears mappings; no copied repository workflow or PAT is required.
 
 ### Shift-left connector
 
-The dashboard connects a GitHub repository with a bot-account token (fine-grained PAT: Contents read, Pull requests read/write, Issues write, Commit statuses read/write, Metadata read). Connector runs are triggered by the GitHub Action through `/hooks/trigger` (the legacy polling loop is still available with `--once`):
+The dashboard connects a GitHub repository through a GitHub App installation (App permissions: Contents read, Pull requests read/write, Issues write, Commit statuses read/write, Metadata read). Connector runs are triggered by signed App webhooks through `/hooks/github`; the legacy polling loop is retained only behind `--once`:
 
 - Reviews changed Python functions on each open PR and applies the frozen threshold gate; posts one comment (updated in place) and sets the `cyberguardian/gate` commit status. In the skeleton, `CONNECTOR_REVIEWER=http` calls the stub model gateway and returns no findings. Set `CONNECTOR_REVIEWER=qwen` with local Qwen base + S2 adapter weights for the real reviewer.
 - Requests changes on blocking security findings or `ruff` quality issues. It never approves, merges, closes, or deletes.
 - On merge, re-reads the stored review and writes a project-scoped snapshot plus journal entry through the API. A merge after a failed gate is recorded as an override.
 
-Require the `cyberguardian/gate` status under branch protection to hard-block merges. The repository token is encrypted at rest by the API and returned only as ciphertext to the connector. The model is pure: it returns findings, and the deterministic gate decides the action. The single-container deployment uses `CONNECTOR_REVIEWER=http` to call the model gateway; the optional legacy local Qwen reviewer remains available only outside the single-container deployment.
+Require the `cyberguardian/gate` status under branch protection to hard-block merges. The API exchanges the App private key for short-lived installation tokens and never exposes the key to the connector or browser. The model is pure: it returns findings, and the deterministic gate decides the action. The single-container deployment uses `CONNECTOR_REVIEWER=http` to call the model gateway; the optional legacy local Qwen reviewer remains available only outside the single-container deployment.
 
 Local commands (from a checkout, after `pip install -e services/shiftleft`):
 
@@ -150,7 +151,7 @@ S0 foundations, S1 data, S2 adapter export, and S3 shift-left are complete; mile
 
 The `dev` skeleton adds plumbing for S4–S6b but does not claim their exit checks:
 
-- Supabase Auth verification in FastAPI (with local test fallback), dashboard sign-in/token handling, manually provisioned users, and owner-scoped project CRUD with encrypted write-only repository/Vercel tokens.
+- Supabase Auth verification in FastAPI (with local test fallback), dashboard sign-in/token handling, manually provisioned users, and owner-scoped project CRUD with GitHub App installation state and encrypted write-only Vercel tokens.
 - Project-scoped API resources for shift-left reviews/snapshots/journal, runtime logs, alerts, reports, agent runs, memory/knowledge base, allowlist, bans, and enforcement decisions.
 - Three model API slots behind `services/model_api`: left-shift review, runtime detector score, and agents report. Stub mode returns no finding/report and never auto-bans. Optional AI Studio provider for reviewer/agents with explicit local key/model settings.
 - Project-scoped Vercel runtime log collector (`services/collector`): streams deployment runtime logs or pulls bounded history, stores normalized request logs through the API with 7-day retention, and exposes owner-scoped log reads. It only stores structured app JSON containing a trusted client IP. The same collector reconciles manual/auto bans to Vercel Firewall with ownership markers and preserves unrelated rules.
