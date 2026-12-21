@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import urllib.error
 import urllib.request
@@ -9,19 +10,7 @@ from typing import Any
 
 from .features import FEATURE_NAMES, FEATURE_VERSION, feature_vector
 
-
-class StubScorer:
-    mode = "stub"
-
-    def score(self, row: dict[str, Any]) -> dict[str, Any]:
-        return {
-            "score": 0.0,
-            "predicted_class": "benign",
-            "auto_ban": False,
-            "model": "stub-detector",
-            "mode": "stub",
-            "features": feature_vector(row),
-        }
+logger = logging.getLogger("cyberguardian.detector")
 
 
 class ArtifactScorer:
@@ -138,7 +127,7 @@ class RemoteScorer:
 
 
 def load_scorer(model_dir: str | None = None) -> Any:
-    mode = os.environ.get("DETECTOR_MODE", "stub").strip().lower()
+    mode = os.environ.get("DETECTOR_MODE", "remote").strip().lower()
     if mode == "remote":
         url = os.environ.get("DETECTOR_REMOTE_URL", "").strip()
         token = os.environ.get("DETECTOR_REMOTE_TOKEN") or os.environ.get(
@@ -146,9 +135,11 @@ def load_scorer(model_dir: str | None = None) -> Any:
         )
         timeout = float(os.environ.get("DETECTOR_REMOTE_TIMEOUT", "30"))
         return RemoteScorer(url, token=token, timeout=timeout)
-    if mode == "stub":
-        return StubScorer()
     directory = model_dir or os.environ.get("DETECTOR_MODEL_DIR", "/models/runtime")
     if directory and (Path(directory) / "metadata.json").exists():
         return ArtifactScorer(directory)
-    return StubScorer()
+    logger.warning("No detector model directory found at %s", directory)
+    raise RuntimeError(
+        "DETECTOR_MODE must be 'remote' with DETECTOR_REMOTE_URL set, "
+        "or 'artifact' with a valid model directory"
+    )

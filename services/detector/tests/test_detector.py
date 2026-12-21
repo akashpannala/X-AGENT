@@ -4,7 +4,6 @@ import json
 from pathlib import Path
 
 from app.features import FEATURE_NAMES, feature_vector, is_attack_label
-from app.scorer import StubScorer
 from app.train import calibrate_threshold, train
 
 
@@ -36,13 +35,6 @@ def test_attack_label_helper() -> None:
     assert is_attack_label("sql_injection")
     assert not is_attack_label("benign")
     assert not is_attack_label("")
-
-
-def test_stub_scorer_never_auto_bans() -> None:
-    result = StubScorer().score({"requests": 1000, "failed_logins": 100})
-    assert result["score"] == 0.0
-    assert result["auto_ban"] is False
-    assert result["predicted_class"] == "benign"
 
 
 def test_calibrate_threshold_requires_precision_target() -> None:

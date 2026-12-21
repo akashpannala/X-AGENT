@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import time
 import urllib.error
@@ -13,6 +14,8 @@ from typing import Any
 
 from .scorer import load_scorer
 from .windows import build_live_windows
+
+logger = logging.getLogger("cyberguardian.detector")
 
 
 def _request(
@@ -81,8 +84,13 @@ def process_window(
 ) -> dict[str, Any] | None:
     project_id = str(row.get("project_id") or "")
     if not project_id:
-        raise ValueError("detector window is missing project_id")
-    scored = scorer.score(row)
+        logger.warning("Detector window is missing project_id")
+        return None
+    try:
+        scored = scorer.score(row)
+    except Exception as exc:
+        logger.warning("Scorer failed for project %s: %s", project_id, exc)
+        return None
     predicted_class = str(scored.get("predicted_class", "benign"))
     if predicted_class in {"benign", "unknown", ""}:
         return None
@@ -102,19 +110,29 @@ def process_window(
         "score": scored.get("score", 0.0),
         "window": {key: row.get(key) for key in window_keys},
     }
-    response = _post(f"{api_url.rstrip('/')}/alerts", service_token, alert_payload(alert))
+    try:
+        response = _post(
+            f"{api_url.rstrip('/')}/alerts", service_token, alert_payload(alert)
+        )
+    except Exception as exc:
+        logger.warning("Failed to post alert for project %s: %s", project_id, exc)
+        return None
     alert_id = response.get("alert_id") if isinstance(response, dict) else None
-    decision = _post(
-        f"{api_url.rstrip('/')}/internal/enforcement/decision",
-        service_token,
-        {
-            "project_id": project_id,
-            "ip": row.get("src_ip", ""),
-            "score": float(scored.get("score", 0.0)),
-            "predicted_class": scored.get("predicted_class", "unknown"),
-            "alert_id": alert_id,
-        },
-    )
+    try:
+        decision = _post(
+            f"{api_url.rstrip('/')}/internal/enforcement/decision",
+            service_token,
+            {
+                "project_id": project_id,
+                "ip": row.get("src_ip", ""),
+                "score": float(scored.get("score", 0.0)),
+                "predicted_class": scored.get("predicted_class", "unknown"),
+                "alert_id": alert_id,
+            },
+        )
+    except Exception as exc:
+        logger.warning("Enforcement decision failed for project %s: %s", project_id, exc)
+        decision = {}
     return {
         "project_id": project_id,
         "alert_id": alert_id,

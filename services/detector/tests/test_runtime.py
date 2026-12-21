@@ -86,13 +86,13 @@ def test_process_window_posts_project_scoped_alert_and_decision(
 
 
 def test_process_window_requires_project_id() -> None:
-    with pytest.raises(ValueError, match="project_id"):
-        runtime.process_window(
-            {"src_ip": "203.0.113.9", "requests": 1},
-            AttackScorer(),
-            "http://api:8000",
-            "token",
-        )
+    result = runtime.process_window(
+        {"src_ip": "203.0.113.9", "requests": 1},
+        AttackScorer(),
+        "http://api:8000",
+        "token",
+    )
+    assert result is None
 
 
 def test_run_once_from_api_scores_runtime_logs(

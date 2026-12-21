@@ -1,6 +1,11 @@
 from __future__ import annotations
 
 import json
+import os
+
+os.environ.setdefault("DETECTOR_MODE", "remote")
+os.environ.setdefault("DETECTOR_REMOTE_URL", "https://detector.example")
+os.environ.setdefault("DETECTOR_REMOTE_TOKEN", "service-secret")
 
 import pytest
 from fastapi import HTTPException

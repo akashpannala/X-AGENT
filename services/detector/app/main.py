@@ -38,7 +38,7 @@ class ScoreIn(BaseModel):
 
 @app.get("/health")
 def health() -> dict[str, str]:
-    return {"status": "ok", "mode": getattr(_scorer, "mode", "stub")}
+    return {"status": "ok", "mode": getattr(_scorer, "mode", "remote")}
 
 
 @app.post("/v1/score")
