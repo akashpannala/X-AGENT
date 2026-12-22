@@ -4,7 +4,7 @@ CyberGuardian is a self-hosted hybrid cybersecurity platform that connects **shi
 
 > **Project status:** CyberGuardian is under active development. Release **v1.0.0** ships the **shift-left stack** (sprints S0–S3) through a dashboard-driven GitHub App connector: install the GitHub App on a repository, review with the Qwen2.5-Coder soft-prompt gate, post one comment, set the `cyberguardian/gate` status, and on merge write a snapshot plus journal entry through the API.
 >
-> The current `dev` branch adds **multi-tenant project plumbing and an S4–S6b working skeleton, not sprint-complete results**: manually provisioned Supabase accounts with owner-scoped projects; project-scoped shift-left, runtime logs, alerts, reports, memory, allowlist, and bans; a Vercel runtime log collector with Firewall ban sync; detector activation; dashboard project/workspace views; and a three-slot model gateway. **Default model modes are honest stubs:** the reviewer and agent stubs return no finding and no report, the detector stub returns score 0 and never auto-bans, and **no reports are seeded**. Real sprint exit checks, real model/API keys, live Vercel verification, and real datasets are still required before claiming S4–S6b complete.
+> The current `dev` branch adds **multi-tenant project plumbing and an S4–S6b working skeleton, not sprint-complete results**: manually provisioned Supabase accounts with owner-scoped projects; project-scoped shift-left, runtime logs, alerts, reports, memory, allowlist, and bans; a Vercel runtime log collector with Firewall ban sync; detector activation; dashboard project/workspace views; and a three-slot model gateway. **All model modes require explicit backend configuration:** AI Studio for the model API, remote detector for detection, Qwen soft-prompt for connector review. No stub fallbacks exist; no findings, reports, or bans are produced without real model backends. Real sprint exit checks, real model/API keys, live Vercel verification, and real datasets are still required before claiming S4–S6b complete.
 
 ## Architecture
 
@@ -105,7 +105,7 @@ The Vercel collector pulls runtime logs server-side per configured project; ther
 
 The app container's detector worker always runs in remote mode: it pulls project-scoped runtime logs from the API, builds 10s/60s/300s windows, calls the remote detector API, and posts alerts/enforcement requests. The trained artifact lives only in the separately deployed detector service, not in this image. Set `DETECTOR_REMOTE_URL` and `DETECTOR_REMOTE_TOKEN`; the app container runs no local LightGBM model and never auto-bans from unknown-anomaly alerts.
 
-`MODEL_API_MODE=stub` and `AGENTS_MODE=stub` remain honest defaults that produce no findings/reports and never auto-ban. For the optional AI Studio provider, set `MODEL_API_MODE=ai_studio`, `MODEL_API_AI_STUDIO_API_KEY`, `MODEL_API_LEFT_SHIFT_MODEL`, and `MODEL_API_AGENTS_MODEL`; no key or model ID is guessed. The remote detector uses `AUTO_BAN_THRESHOLD` calibrated for its artifact.
+`MODEL_API_MODE=ai_studio` and `AGENTS_MODE=ai_studio` require explicit AI Studio configuration: `MODEL_API_AI_STUDIO_API_KEY`, `MODEL_API_LEFT_SHIFT_MODEL`, `MODEL_API_AGENTS_MODEL`; no key or model ID is guessed. The remote detector uses `AUTO_BAN_THRESHOLD` calibrated for its artifact.
 
 For development without Docker:
 
@@ -133,11 +133,11 @@ The connector verifies `X-Hub-Signature-256` over the raw body with `GITHUB_APP_
 
 The dashboard connects a GitHub repository through a GitHub App installation (App permissions: Contents read, Pull requests read/write, Issues write, Commit statuses read/write, Metadata read). Connector runs are triggered by signed App webhooks through `/hooks/github`; the legacy polling loop is retained only behind `--once`:
 
-- Reviews changed Python functions on each open PR and applies the frozen threshold gate; posts one comment (updated in place) and sets the `cyberguardian/gate` commit status. In the skeleton, `CONNECTOR_REVIEWER=http` calls the stub model gateway and returns no findings. Set `CONNECTOR_REVIEWER=qwen` with local Qwen base + S2 adapter weights for the real reviewer.
+- Reviews changed Python functions on each open PR and applies the frozen threshold gate; posts one comment (updated in place) and sets the `cyberguardian/gate` commit status. Set `CONNECTOR_REVIEWER=qwen` with local Qwen base + S2 adapter weights for the real reviewer.
 - Requests changes on blocking security findings or `ruff` quality issues. It never approves, merges, closes, or deletes.
 - On merge, re-reads the stored review and writes a project-scoped snapshot plus journal entry through the API. A merge after a failed gate is recorded as an override.
 
-Require the `cyberguardian/gate` status under branch protection to hard-block merges. The API exchanges the App private key for short-lived installation tokens and never exposes the key to the connector or browser. The model is pure: it returns findings, and the deterministic gate decides the action. The single-container deployment uses `CONNECTOR_REVIEWER=http` to call the model gateway; the optional legacy local Qwen reviewer remains available only outside the single-container deployment.
+Require the `cyberguardian/gate` status under branch protection to hard-block merges. The API exchanges the App private key for short-lived installation tokens and never exposes the key to the connector or browser. The model is pure: it returns findings, and the deterministic gate decides the action. The single-container deployment uses `CONNECTOR_REVIEWER=qwen` to call the local Qwen soft-prompt reviewer.
 
 Local commands (from a checkout, after `pip install -e services/shiftleft`):
 
@@ -151,11 +151,11 @@ S0 foundations, S1 data, S2 adapter export, and S3 shift-left are complete; mile
 
 The `dev` skeleton adds plumbing for S4–S6b but does not claim their exit checks:
 
-- Supabase Auth verification in FastAPI (with local test fallback), dashboard sign-in/token handling, manually provisioned users, and owner-scoped project CRUD with GitHub App installation state and encrypted write-only Vercel tokens.
+- Supabase Auth verification in FastAPI (Supabase only; no local fallback), dashboard sign-in/token handling, manually provisioned users, and owner-scoped project CRUD with GitHub App installation state and encrypted write-only Vercel tokens.
 - Project-scoped API resources for shift-left reviews/snapshots/journal, runtime logs, alerts, reports, agent runs, memory/knowledge base, allowlist, bans, and enforcement decisions.
-- Three model API slots behind `services/model_api`: left-shift review, runtime detector score, and agents report. Stub mode returns no finding/report and never auto-bans. Optional AI Studio provider for reviewer/agents with explicit local key/model settings.
+- Three model API slots behind `services/model_api`: left-shift review, runtime detector score, and agents report. AI Studio mode requires explicit API key and model IDs; no stub fallbacks exist.
 - Project-scoped Vercel runtime log collector (`services/collector`): streams deployment runtime logs or pulls bounded history, stores normalized request logs through the API with 7-day retention, and exposes owner-scoped log reads. It only stores structured app JSON containing a trusted client IP. The same collector reconciles manual/auto bans to Vercel Firewall with ownership markers and preserves unrelated rules.
-- Project-scoped detector worker activation: pulls unexpired runtime logs from the API, builds 10s/60s/300s windows, posts deterministic project-scoped alerts, and asks the API for enforcement decisions. It remains inert with the stub scorer; artifact mode requires a validated local model file.
+- Project-scoped detector worker activation: pulls unexpired runtime logs from the API, builds 10s/60s/300s windows, posts deterministic project-scoped alerts, and asks the API for enforcement decisions. Remote detector mode requires `DETECTOR_REMOTE_URL`; artifact mode requires a validated local model file.
 - S4 runtime window builders and dataset/training code; the former lab demo app and traffic generator were removed from the repository.
 - S5 feature extraction, LightGBM + Isolation Forest training with validation-only threshold calibration, detector worker, and API enforcement call.
 - S6 agents worker/graph and S6b project-scoped memory context retrieval.

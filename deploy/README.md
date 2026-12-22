@@ -91,4 +91,4 @@ Use HTTPS before installing the GitHub App:
 - Backup: use Supabase backups or `pg_dump` against `DATABASE_URL` from a host that can reach Supabase.
 - Keep `deploy/.env` out of git and out of images; `.dockerignore` excludes it.
 - Run one connector worker (one app container) per deployment.
-- Default stub modes return no finding, no report, and never auto-ban; confirm real model/detector backends before presenting runtime results.
+- Default model modes require real backend configuration (AI Studio, remote detector, Qwen soft-prompt); no stub fallbacks exist. Confirm real model/detector backends before presenting runtime results.
