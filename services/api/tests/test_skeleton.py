@@ -101,13 +101,13 @@ def test_enforcement_decision_never_auto_bans_unknown(
     response = client.post(
         "/internal/enforcement/decision", json=payload, headers=SERVICE_HEADERS
     )
-    # Project existence plus two reads (allowlist, active ban); no insert.
+    # Project existence, advisory lock, allowlist read, active ban read; no insert.
     assert response.status_code == 200
     body = response.json()
     assert body["project_id"] == "project-1"
     assert body["auto_banned"] is False
     assert body["banned"] is False
-    assert len(fake_session.statements) == 3
+    assert len(fake_session.statements) == 4
 
 
 def test_manual_ban_requires_user(client: TestClient) -> None:

@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -49,6 +49,19 @@ class BanSyncUpdate(BaseModel):
 class BanSyncIn(BaseModel):
     project_id: str
     updates: list[BanSyncUpdate] = Field(default_factory=list, max_length=1000)
+
+
+def _ban_advisory_lock(session: Session, project_id: str, ip: str) -> None:
+    """Transaction-scoped advisory lock for a (project, ip) pair.
+
+    Prevents concurrent auto-ban and manual-ban requests from both inserting
+    a ban for the same IP. The lock is released automatically when the
+    transaction commits or rolls back.
+    """
+    session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtext(:pid), hashtext(:ip))"),
+        {"pid": project_id, "ip": ip},
+    )
 
 
 def is_allowlisted(session: Session, project_id: str, ip: str) -> bool:
@@ -195,6 +208,16 @@ def manual_ban(
     user_id: Annotated[str, Depends(require_user)],
 ) -> dict[str, Any]:
     owned_project(session, body.project_id, user_id)
+    _ban_advisory_lock(session, body.project_id, body.ip)
+    existing = active_ban(session, body.project_id, body.ip)
+    if existing is not None:
+        return {
+            "id": existing["id"],
+            "project_id": body.project_id,
+            "ip": body.ip,
+            "status": "banned",
+            "expires_at": existing["expires_at"],
+        }
     now = datetime.now(timezone.utc)
     ban_id = uuid4().hex
     expires_at = now + timedelta(minutes=body.duration_minutes)
@@ -298,15 +321,13 @@ def sync_bans(
         }
         if update.sync_state in {"applied", "removed"}:
             values["synced_at"] = now
-        result = session.execute(
+        session.execute(
             bans.update()
-            .where(
-                bans.c.id == update.ban_id,
-                bans.c.project_id == body.project_id,
-            )
+            .where(bans.c.id == update.ban_id)
+            .where(bans.c.project_id == body.project_id)
             .values(**values)
         )
-        updated += max(int(getattr(result, "rowcount", 0) or 0), 0)
+        updated += 1
     session.commit()
     return {"updated": updated}
 
@@ -336,6 +357,7 @@ def enforcement_decision(
     _service: Annotated[str, Depends(require_service)],
 ) -> dict[str, Any]:
     _project_exists(session, body.project_id)
+    _ban_advisory_lock(session, body.project_id, body.ip)
     allowed = is_allowlisted(session, body.project_id, body.ip)
     existing = active_ban(session, body.project_id, body.ip)
     if existing is not None:

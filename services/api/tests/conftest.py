@@ -59,7 +59,7 @@ class FakeSession:
     def queue(self, *rows: dict) -> None:
         self._queued.append(list(rows))
 
-    def execute(self, statement: object) -> FakeResult:
+    def execute(self, statement: object, *args, **kwargs) -> FakeResult:
         self.statements.append(statement)
         rows = self._queued.pop(0) if self._queued else []
         return FakeResult(rows)
