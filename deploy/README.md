@@ -54,7 +54,7 @@ Fill locally and never commit or paste into logs:
 - Random `SERVICE_TOKEN`, `SESSION_SECRET`, and `SECRET_ENCRYPTION_KEY`. Keep `SECRET_ENCRYPTION_KEY` stable after storing Vercel tokens.
 - GitHub App credentials: `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_WEBHOOK_SECRET`, `GITHUB_APP_PRIVATE_KEY_PATH=/run/secrets/github-app.pem`, and `DASHBOARD_URL=https://<your-domain>`. In GitHub App settings use callback URL `https://<your-domain>/api/integrations/github/callback` and webhook URL `https://<your-domain>/hooks/github`. Grant Contents read, Pull requests read/write, Issues write, Commit statuses read/write, and Metadata read, and subscribe to `pull_request`, `installation`, and `installation_repositories`. Place the downloaded private key at `deploy/github-app.pem` with mode `600`; it is mounted read-only at `/run/secrets/github-app.pem` and excluded from git and images.
 - `DETECTOR_REMOTE_URL` and `DETECTOR_REMOTE_TOKEN` from step 1.
-- Optional: `MODEL_API_MODE=ai_studio`, `MODEL_API_AI_STUDIO_API_KEY`, `MODEL_API_LEFT_SHIFT_MODEL`, and `MODEL_API_AGENTS_MODEL`. Defaults are honest stubs; set explicit model IDs rather than guessing.
+- Required: `MODEL_API_MODE=ai_studio`, `MODEL_API_AI_STUDIO_API_KEY`, `MODEL_API_LEFT_SHIFT_MODEL`, and `MODEL_API_AGENTS_MODEL`. No stub fallbacks exist; set explicit model IDs rather than guessing.
 - `COLLECTOR_MAX_IP_BLOCKS` — Vercel Firewall IP block capacity (10 Hobby, 40 Pro by default).
 
 Use `--env-file deploy/.env` on every Compose command so derived service tokens and build arguments are populated.
