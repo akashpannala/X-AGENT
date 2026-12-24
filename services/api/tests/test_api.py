@@ -1,67 +1,19 @@
 from hashlib import sha256
 
-import pytest
 from fastapi.testclient import TestClient
 
 from app.db import get_session
 from app.main import app
+from tests.conftest import (  # noqa: F401 - pytest fixtures imported for collection
+    FakeMappings,
+    FakeResult,
+    FakeSession,
+    USER_HEADERS,
+    client,
+    fake_session,
+)
 
 SERVICE_HEADERS = {"X-Service-Token": "test-service-token"}
-USER_HEADERS = {"Authorization": "Bearer fake-test-token"}
-
-
-class FakeMappings:
-    def __init__(self, rows: list[dict]) -> None:
-        self._rows = rows
-
-    def first(self) -> dict | None:
-        return self._rows[0] if self._rows else None
-
-    def all(self) -> list[dict]:
-        return list(self._rows)
-
-
-class FakeResult:
-    def __init__(self, rows: list[dict]) -> None:
-        self._rows = rows
-        self.rowcount = len(rows)
-
-    def mappings(self) -> FakeMappings:
-        return FakeMappings(self._rows)
-
-
-class FakeSession:
-    def __init__(self) -> None:
-        self.statements: list[object] = []
-        self.committed = False
-        self._queued: list[list[dict]] = []
-
-    def queue(self, *rows: dict) -> None:
-        self._queued.append(list(rows))
-
-    def execute(self, statement: object) -> FakeResult:
-        self.statements.append(statement)
-        rows = self._queued.pop(0) if self._queued else []
-        return FakeResult(rows)
-
-    def commit(self) -> None:
-        self.committed = True
-
-
-@pytest.fixture
-def fake_session() -> FakeSession:
-    return FakeSession()
-
-
-@pytest.fixture
-def client(fake_session: FakeSession):
-    def override_session():
-        yield fake_session
-
-    app.dependency_overrides[get_session] = override_session
-    with TestClient(app) as test_client:
-        yield test_client
-    app.dependency_overrides.clear()
 
 
 def test_health(client: TestClient) -> None:

@@ -39,9 +39,6 @@ def decode_supabase_token(token: str, settings: Settings) -> dict:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Supabase auth is not configured",
         )
-    # Test/development fallback: accept opaque tokens without Supabase round-trip
-    if token.startswith("fake-") or token.startswith("test-"):
-        return {"sub": "test-user-123"}
     issuer = settings.supabase_url.rstrip("/") + "/auth/v1"
     try:
         header = jwt.get_unverified_header(token)
