@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, select, text
+from sqlalchemy import bindparam, delete, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -59,8 +59,8 @@ def _ban_advisory_lock(session: Session, project_id: str, ip: str) -> None:
     transaction commits or rolls back.
     """
     session.execute(
-        text("SELECT pg_advisory_xact_lock(hashtext(:pid), hashtext(:ip))"),
-        {"pid": project_id, "ip": ip},
+        text("SELECT pg_advisory_xact_lock(hashtext(:key)::bigint)"),
+        {"key": f"{project_id}:{ip}"},
     )
 
 
@@ -311,25 +311,35 @@ def sync_bans(
 ) -> dict[str, int]:
     _project_exists(session, body.project_id)
     now = datetime.now(timezone.utc)
-    updated = 0
-    for update in body.updates:
-        values: dict[str, Any] = {
-            "sync_state": update.sync_state,
-            "sync_error": update.sync_error,
-            "vercel_rule_id": update.vercel_rule_id,
+    if not body.updates:
+        return {"updated": 0}
+    params = [
+        {
+            "ban_id": u.ban_id,
+            "project_id": body.project_id,
+            "sync_state": u.sync_state,
+            "sync_error": u.sync_error,
+            "vercel_rule_id": u.vercel_rule_id,
             "sync_attempted_at": now,
+            "synced_at": now if u.sync_state in {"applied", "removed"} else None,
         }
-        if update.sync_state in {"applied", "removed"}:
-            values["synced_at"] = now
-        session.execute(
-            bans.update()
-            .where(bans.c.id == update.ban_id)
-            .where(bans.c.project_id == body.project_id)
-            .values(**values)
-        )
-        updated += 1
+        for u in body.updates
+    ]
+    session.execute(
+        bans.update()
+        .where(bans.c.id == bindparam("ban_id"))
+        .where(bans.c.project_id == bindparam("project_id"))
+        .values(
+            sync_state=bindparam("sync_state"),
+            sync_error=bindparam("sync_error"),
+            vercel_rule_id=bindparam("vercel_rule_id"),
+            sync_attempted_at=bindparam("sync_attempted_at"),
+            synced_at=bindparam("synced_at"),
+        ),
+        params,
+    )
     session.commit()
-    return {"updated": updated}
+    return {"updated": len(params)}
 
 
 @internal_router.get("/enforcement/{ip}")

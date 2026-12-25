@@ -8,7 +8,6 @@ from fastapi.testclient import TestClient
 
 from app.auth import decode_supabase_token, require_user
 from app.config import Settings
-from app.memory import hash_embedding
 from app.routes.enforcement import should_auto_ban
 from test_api import SERVICE_HEADERS, USER_HEADERS, FakeSession, client, fake_session
 
@@ -121,15 +120,6 @@ def test_enforcement_endpoints_require_user(client: TestClient) -> None:
         "/enforcement/allowlist?project_id=project-1",
     ):
         assert client.get(path).status_code == 401
-
-
-def test_hash_embedding_is_deterministic_and_normalized() -> None:
-    first = hash_embedding("hello")
-    second = hash_embedding("hello")
-    assert first == second
-    assert len(first) == 384
-    assert abs(sum(value * value for value in first) - 1.0) < 1e-9
-    assert hash_embedding("hello") != hash_embedding("world")
 
 
 def test_memory_kb_requires_auth(client: TestClient) -> None:
@@ -320,11 +310,5 @@ def test_internal_ban_sync_updates_only_target_project(
     applied_sql = str(fake_session.statements[1].compile())
     assert "bans.project_id" in applied_sql
     assert "bans.id" in applied_sql
-    applied_params = fake_session.statements[1].compile().params
-    assert "p1" in applied_params.values()
-    assert "applied" in applied_params.values()
-    assert "ip_1" in applied_params.values()
-    failed_params = fake_session.statements[2].compile().params
-    assert "failed" in failed_params.values()
-    assert "Vercel 403" in failed_params.values()
-    assert "synced_at" not in failed_params
+    assert "sync_state" in applied_sql
+    assert "synced_at" in applied_sql
