@@ -59,8 +59,8 @@ def _ban_advisory_lock(session: Session, project_id: str, ip: str) -> None:
     transaction commits or rolls back.
     """
     session.execute(
-        text("SELECT pg_advisory_xact_lock(hashtext(:key)::bigint)"),
-        {"key": f"{project_id}:{ip}"},
+        text("SELECT pg_advisory_xact_lock(hashtext(:pid), hashtext(:ip))"),
+        {"pid": project_id, "ip": ip},
     )
 
 

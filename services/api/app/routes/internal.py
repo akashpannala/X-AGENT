@@ -286,22 +286,6 @@ def internal_mark_webhook_event_processed(
     )
     session.commit()
     return {"id": event_id, "status": "processed"}
-def internal_polled(
-    connection_id: str,
-    body: PolledIn,
-    session: Annotated[Session, Depends(get_session)],
-    _service: Annotated[str, Depends(require_service)],
-) -> dict[str, str]:
-    session.execute(
-        repo_connections.update()
-        .where(
-            repo_connections.c.id == connection_id,
-            repo_connections.c.project_id == body.project_id,
-        )
-        .values(last_polled_at=datetime.now(timezone.utc), last_error=body.error)
-    )
-    session.commit()
-    return {"id": connection_id, "status": "ok"}
 
 
 @router.post("/reviews")
