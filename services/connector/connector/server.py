@@ -6,6 +6,8 @@ import hashlib
 import hmac
 import json
 import threading
+import time
+from collections import defaultdict, deque
 from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException, Request, Response, status
@@ -16,13 +18,40 @@ from .settings import Settings
 PULL_REQUEST_ACTIONS = {"opened", "synchronize", "reopened"}
 INSTALLATION_ACTIONS = {"deleted", "suspend", "unsuspend"}
 
+WEBHOOK_RATE_LIMIT_MAX = 60
+WEBHOOK_RATE_LIMIT_WINDOW = 60.0
+
+
+class RateLimiter:
+    """Sliding window rate limiter for webhook requests."""
+
+    def __init__(self, max_requests: int, window_seconds: float) -> None:
+        self.max_requests = max_requests
+        self.window_seconds = window_seconds
+        self._requests: dict[str, list[float]] = defaultdict(list)
+        self._lock = threading.Lock()
+
+    def is_allowed(self, key: str) -> bool:
+        now = time.time()
+        with self._lock:
+            requests = self._requests[key]
+            cutoff = now - self.window_seconds
+            requests[:] = [t for t in requests if t > cutoff]
+            if len(requests) >= self.max_requests:
+                return False
+            requests.append(now)
+            return True
+
+
+_webhook_rate_limiter = RateLimiter(WEBHOOK_RATE_LIMIT_MAX, WEBHOOK_RATE_LIMIT_WINDOW)
+
 
 class TriggerWorker:
     """Serializes targeted poll and installation-state events."""
 
     def __init__(self, poller: Poller) -> None:
         self.poller = poller
-        self._pending: list[tuple[str, dict[str, Any]]] = []
+        self._pending: deque[tuple[str, dict[str, Any]]] = deque()
         self._keys: set[str] = set()
         self._condition = threading.Condition()
         self._thread = threading.Thread(target=self._run, daemon=True)
@@ -42,7 +71,7 @@ class TriggerWorker:
         with self._condition:
             while not self._pending:
                 self._condition.wait()
-            key, item = self._pending.pop(0)
+            key, item = self._pending.popleft()
             self._keys.discard(key)
             return item
 
@@ -221,6 +250,12 @@ def create_app(settings: Settings, poller: Poller) -> FastAPI:
         x_hub_signature_256: str | None = Header(default=None),
         x_github_event: str | None = Header(default=None),
     ) -> dict[str, str]:
+        client_ip = request.client.host if request.client else "unknown"
+        if not _webhook_rate_limiter.is_allowed(client_ip):
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="webhook rate limit exceeded",
+            )
         body = await request.body()
         _verify_signature(
             settings.github_app_webhook_secret, body, x_hub_signature_256
