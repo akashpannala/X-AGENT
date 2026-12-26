@@ -283,6 +283,19 @@ repo_connections = Table(
 )
 
 
+webhook_events = Table(
+    "webhook_events",
+    metadata,
+    Column("id", String(64), primary_key=True),
+    Column("kind", String(32), nullable=False),
+    Column("installation_id", BigInteger, nullable=True),
+    Column("repository_id", BigInteger, nullable=True),
+    Column("payload", JSONB, nullable=False),
+    Column("processed_at", DateTime(timezone=True), nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
+
+
 pull_request_reviews = Table(
     "pull_request_reviews",
     metadata,

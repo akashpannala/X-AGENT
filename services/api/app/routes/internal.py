@@ -12,7 +12,7 @@ from ..auth import require_service
 from ..config import Settings, get_settings
 from ..db import get_session
 from ..github_app import GitHubAppError, mint_installation_token
-from ..models import alerts, pull_request_reviews, repo_connections, snapshots
+from ..models import alerts, pull_request_reviews, repo_connections, snapshots, webhook_events
 
 router = APIRouter(prefix="/internal", tags=["internal"])
 
@@ -203,6 +203,89 @@ def internal_alerts(
 
 
 @router.post("/connections/{connection_id}/polled")
+def internal_polled(
+    connection_id: str,
+    body: PolledIn,
+    session: Annotated[Session, Depends(get_session)],
+    _service: Annotated[str, Depends(require_service)],
+) -> dict[str, str]:
+    session.execute(
+        repo_connections.update()
+        .where(
+            repo_connections.c.id == connection_id,
+            repo_connections.c.project_id == body.project_id,
+        )
+        .values(last_polled_at=datetime.now(timezone.utc), last_error=body.error)
+    )
+    session.commit()
+    return {"id": connection_id, "status": "ok"}
+
+
+class WebhookEventIn(BaseModel):
+    id: str
+    kind: str
+    installation_id: int | None = None
+    repository_id: int | None = None
+    payload: dict[str, Any]
+
+
+class WebhookEventProcessedIn(BaseModel):
+    processed: bool = True
+
+
+@router.get("/webhook-events")
+def internal_webhook_events(
+    session: Annotated[Session, Depends(get_session)],
+    _service: Annotated[str, Depends(require_service)],
+    processed: bool = Query(default=False),
+) -> list[dict[str, Any]]:
+    statement = select(webhook_events).order_by(webhook_events.c.created_at)
+    if not processed:
+        statement = statement.where(webhook_events.c.processed_at.is_(None))
+    statement = statement.limit(100)
+    rows = (
+        session.execute(statement).mappings().all()
+    )
+    return [dict(row) for row in rows]
+
+
+@router.post("/webhook-events")
+def internal_create_webhook_event(
+    body: WebhookEventIn,
+    session: Annotated[Session, Depends(get_session)],
+    _service: Annotated[str, Depends(require_service)],
+) -> dict[str, str]:
+    statement = (
+        pg_insert(webhook_events)
+        .values(
+            id=body.id,
+            kind=body.kind,
+            installation_id=body.installation_id,
+            repository_id=body.repository_id,
+            payload=body.payload,
+            processed_at=None,
+            created_at=datetime.now(timezone.utc),
+        )
+        .on_conflict_do_nothing(index_elements=[webhook_events.c.id])
+    )
+    session.execute(statement)
+    session.commit()
+    return {"id": body.id, "status": "queued"}
+
+
+@router.post("/webhook-events/{event_id}/processed")
+def internal_mark_webhook_event_processed(
+    event_id: str,
+    session: Annotated[Session, Depends(get_session)],
+    _service: Annotated[str, Depends(require_service)],
+) -> dict[str, str]:
+    session.execute(
+        webhook_events.update()
+        .where(webhook_events.c.id == event_id)
+        .values(processed_at=datetime.now(timezone.utc))
+    )
+    session.commit()
+    return {"id": event_id, "status": "processed"}
 def internal_polled(
     connection_id: str,
     body: PolledIn,

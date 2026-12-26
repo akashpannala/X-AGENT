@@ -7,6 +7,7 @@ import hmac
 import json
 import threading
 import time
+import uuid
 from collections import defaultdict, deque
 from typing import Any
 
@@ -67,6 +68,22 @@ class TriggerWorker:
             self._condition.notify()
         return True
 
+    def replay_unprocessed(self, api: Any) -> int:
+        """Fetch unprocessed webhook events from the API and queue them."""
+        events = api.list_unprocessed_webhook_events()
+        count = 0
+        for event in events:
+            item = {
+                "kind": event.get("kind", ""),
+                "installation_id": event.get("installation_id"),
+                "repository_id": event.get("repository_id"),
+                "payload": event.get("payload", {}),
+                "_webhook_event_id": event.get("id"),
+            }
+            if self.trigger(item):
+                count += 1
+        return count
+
     def _next(self) -> dict[str, Any]:
         with self._condition:
             while not self._pending:
@@ -86,6 +103,7 @@ class TriggerWorker:
     def _dispatch(self, item: dict[str, Any]) -> None:
         api = getattr(self.poller, "api", None)
         kind = item.get("kind")
+        event_id = item.get("_webhook_event_id")
         if kind == "poll":
             if api is None:
                 return
@@ -93,12 +111,16 @@ class TriggerWorker:
                 int(item["installation_id"]), int(item["repository_id"])
             )
             if not connection or not connection.get("enabled"):
+                if event_id:
+                    api.mark_webhook_event_processed(event_id)
                 return
             errors = self.poller.run_once(
                 force=True, connection_id=str(connection["id"])
             )
             for error in errors:
                 print(f"connector: {error}", flush=True)
+            if event_id:
+                api.mark_webhook_event_processed(event_id)
         elif kind == "installation_state":
             if api is None:
                 return
@@ -108,6 +130,8 @@ class TriggerWorker:
                 error=item.get("error"),
                 clear_mapping=bool(item.get("clear_mapping")),
             )
+            if event_id:
+                api.mark_webhook_event_processed(event_id)
         elif kind == "repository_removed":
             if api is None:
                 return
@@ -115,6 +139,8 @@ class TriggerWorker:
                 int(item["installation_id"]), int(item["repository_id"])
             )
             if not connection:
+                if event_id:
+                    api.mark_webhook_event_processed(event_id)
                 return
             name = item.get("full_name") or item["repository_id"]
             api.disable_connection(
@@ -122,6 +148,8 @@ class TriggerWorker:
                 str(connection["id"]),
                 f"Repository {name} was removed from the GitHub App installation",
             )
+            if event_id:
+                api.mark_webhook_event_processed(event_id)
 
 
 def _as_int(value: Any) -> int | None:
@@ -250,7 +278,10 @@ def create_app(settings: Settings, poller: Poller) -> FastAPI:
         x_hub_signature_256: str | None = Header(default=None),
         x_github_event: str | None = Header(default=None),
     ) -> dict[str, str]:
-        client_ip = request.client.host if request.client else "unknown"
+        forwarded = request.headers.get("x-forwarded-for", "")
+        client_ip = forwarded.split(",")[0].strip() if forwarded else (
+            request.client.host if request.client else "unknown"
+        )
         if not _webhook_rate_limiter.is_allowed(client_ip):
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -278,6 +309,22 @@ def create_app(settings: Settings, poller: Poller) -> FastAPI:
         items = _event_items(event, payload)
         if not items:
             return {"status": "ignored"}
+
+        # Persist events to database via API for crash recovery
+        api = getattr(poller, "api", None)
+        if api is not None:
+            for item in items:
+                try:
+                    api.create_webhook_event(
+                        event_id=str(uuid.uuid4()),
+                        kind=item.get("kind", ""),
+                        installation_id=item.get("installation_id"),
+                        repository_id=item.get("repository_id"),
+                        payload=item.get("payload", {}),
+                    )
+                except Exception as exc:
+                    print(f"connector: failed to persist webhook event: {exc}", flush=True)
+
         queued = [worker.trigger(item) for item in items]
         response.status_code = status.HTTP_202_ACCEPTED
         return {
@@ -288,7 +335,22 @@ def create_app(settings: Settings, poller: Poller) -> FastAPI:
 
 
 def serve(settings: Settings, poller: Poller) -> None:
+    import logging
     import uvicorn
 
+    worker = TriggerWorker(poller)
+    # Replay unprocessed webhook events from previous runs
+    api = getattr(poller, "api", None)
+    if api is not None:
+        try:
+            replayed = worker.replay_unprocessed(api)
+            if replayed:
+                logging.getLogger("cyberguardian.connector").info(
+                    "Replayed %d unprocessed webhook events", replayed
+                )
+        except Exception as exc:
+            logging.getLogger("cyberguardian.connector").warning(
+                "Failed to replay webhook events: %s", exc
+            )
     app = create_app(settings, poller)
     uvicorn.run(app, host=settings.http_host, port=settings.http_port, log_level="info")

@@ -137,3 +137,33 @@ class ApiClient:
 
     def post_journal(self, payload: dict[str, Any]) -> None:
         self._request("POST", "/journal", payload)
+
+    def create_webhook_event(
+        self,
+        event_id: str,
+        kind: str,
+        installation_id: int | None,
+        repository_id: int | None,
+        payload: dict[str, Any],
+    ) -> None:
+        self._request(
+            "POST",
+            "/internal/webhook-events",
+            {
+                "id": event_id,
+                "kind": kind,
+                "installation_id": installation_id,
+                "repository_id": repository_id,
+                "payload": payload,
+            },
+        )
+
+    def list_unprocessed_webhook_events(self) -> list[dict[str, Any]]:
+        return self._request("GET", "/internal/webhook-events?processed=false") or []
+
+    def mark_webhook_event_processed(self, event_id: str) -> None:
+        self._request(
+            "POST",
+            f"/internal/webhook-events/{event_id}/processed",
+            {"processed": True},
+        )
