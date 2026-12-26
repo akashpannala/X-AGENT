@@ -57,7 +57,13 @@ def _utc(value: datetime) -> datetime:
 def _source_id(event: RuntimeLogIn, ts: datetime) -> str:
     if event.source_id:
         return event.source_id
-    payload = json.dumps(event.raw, sort_keys=True, default=str)
+    try:
+        payload = json.dumps(event.raw, sort_keys=True)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="raw field is not JSON-serializable",
+        ) from exc
     return sha256(f"{ts.isoformat()}:{payload}".encode("utf-8")).hexdigest()[:32]
 
 

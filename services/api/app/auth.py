@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hmac
 import logging
 from functools import lru_cache
 from typing import Annotated
@@ -99,7 +100,6 @@ def require_service(
 def hmac_compare(a: str | None, b: str) -> bool:
     if not a or not b:
         return False
-    import hmac
 
     return hmac.compare_digest(a, b)
 
