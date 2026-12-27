@@ -1,10 +1,17 @@
 from __future__ import annotations
 
 import re
+import time
+import threading
 import urllib.error
 import urllib.request
 
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+_github_cache: dict[str, tuple[float, str | None]] = {}
+_github_cache_lock = threading.Lock()
+_GITHUB_CACHE_TTL = 300  # 5 minutes
+_GITHUB_CACHE_MAX = 1000
 
 
 def normalize_repo(value: str) -> str:
@@ -22,7 +29,17 @@ def normalize_repo(value: str) -> str:
 
 
 def verify_github(repo: str, token: str, timeout: float = 15.0) -> str | None:
-    """Return an error message, or None when the repo is reachable."""
+    """Return an error message, or None when the repo is reachable.
+
+    Results are cached for 5 minutes to avoid repeated GitHub API calls
+    for the same repository.
+    """
+
+    now = time.time()
+    with _github_cache_lock:
+        cached = _github_cache.get(repo)
+        if cached is not None and now - cached[0] < _GITHUB_CACHE_TTL:
+            return cached[1]
 
     request = urllib.request.Request(
         f"https://api.github.com/repos/{repo}",
@@ -34,8 +51,14 @@ def verify_github(repo: str, token: str, timeout: float = 15.0) -> str | None:
     )
     try:
         with urllib.request.urlopen(request, timeout=timeout):
-            return None
+            error = None
     except urllib.error.HTTPError as exc:
-        return f"GitHub returned {exc.code}"
+        error = f"GitHub returned {exc.code}"
     except urllib.error.URLError as exc:
-        return f"connection failed: {exc.reason}"
+        error = f"connection failed: {exc.reason}"
+
+    with _github_cache_lock:
+        if len(_github_cache) >= _GITHUB_CACHE_MAX:
+            _github_cache.pop(next(iter(_github_cache)))
+        _github_cache[repo] = (now, error)
+    return error
