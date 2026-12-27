@@ -11,8 +11,6 @@ bytes). Generate one with:
 
 from __future__ import annotations
 
-import base64
-
 from cryptography.fernet import Fernet, InvalidToken
 
 from .config import Settings
@@ -20,14 +18,7 @@ from .config import Settings
 
 def _fernet(settings: Settings) -> Fernet:
     secret = settings.secret_encryption_key or settings.session_secret
-    try:
-        return Fernet(secret.encode("utf-8"))
-    except ValueError:
-        # Fallback: derive a Fernet-compatible key from the secret
-        digest = base64.urlsafe_b64encode(
-            settings.secret_encryption_key.encode("utf-8")[:32].ljust(32, b"0")
-        )
-        return Fernet(digest)
+    return Fernet(secret.encode("utf-8"))
 
 
 def encrypt_token(token: str, settings: Settings) -> str:

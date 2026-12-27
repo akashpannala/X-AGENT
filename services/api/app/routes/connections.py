@@ -14,6 +14,10 @@ _GITHUB_CACHE_TTL = 300  # 5 minutes
 _GITHUB_CACHE_MAX = 1000
 
 
+def _cache_key(repo: str, token: str) -> str:
+    return f"{repo}:{hashlib.sha256(token.encode('utf-8')).hexdigest()[:16]}"
+
+
 def normalize_repo(value: str) -> str:
     """Accept an owner/repo string or a github.com URL."""
 
@@ -32,12 +36,13 @@ def verify_github(repo: str, token: str, timeout: float = 15.0) -> str | None:
     """Return an error message, or None when the repo is reachable.
 
     Results are cached for 5 minutes to avoid repeated GitHub API calls
-    for the same repository.
+    for the same repository and token.
     """
 
     now = time.time()
+    key = _cache_key(repo, token)
     with _github_cache_lock:
-        cached = _github_cache.get(repo)
+        cached = _github_cache.get(key)
         if cached is not None and now - cached[0] < _GITHUB_CACHE_TTL:
             return cached[1]
 
@@ -60,5 +65,5 @@ def verify_github(repo: str, token: str, timeout: float = 15.0) -> str | None:
     with _github_cache_lock:
         if len(_github_cache) >= _GITHUB_CACHE_MAX:
             _github_cache.pop(next(iter(_github_cache)))
-        _github_cache[repo] = (now, error)
+        _github_cache[key] = (now, error)
     return error
