@@ -45,6 +45,9 @@ class ApiClient:
     def connections(self) -> list[dict[str, Any]]:
         return self._request("GET", "/internal/connections") or []
 
+    def due_connections(self) -> list[dict[str, Any]]:
+        return self._request("GET", "/internal/connections/due") or []
+
     def mark_polled(
         self, project_id: str, connection_id: str, error: str | None
     ) -> None:

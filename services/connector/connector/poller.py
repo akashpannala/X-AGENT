@@ -43,7 +43,12 @@ class Poller:
         self, *, force: bool = False, connection_id: str | None = None
     ) -> list[str]:
         errors: list[str] = []
-        for connection in self.api.connections():
+        connections = (
+            self.api.due_connections()
+            if not force
+            else self.api.connections()
+        )
+        for connection in connections:
             if connection_id is not None and connection.get("id") != connection_id:
                 continue
             if not connection.get("enabled", True):

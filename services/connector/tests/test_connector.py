@@ -71,6 +71,9 @@ class FakeApi:
     def connections(self):
         return [self._connection]
 
+    def due_connections(self):
+        return [self._connection]
+
     def mark_polled(self, project_id, connection_id, error):
         self.polled.append((project_id, connection_id, error))
 

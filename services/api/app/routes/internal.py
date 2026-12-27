@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -58,6 +58,27 @@ def internal_connections(
 ) -> list[dict[str, Any]]:
     rows = (
         session.execute(select(repo_connections).order_by(repo_connections.c.created_at))
+        .mappings()
+        .all()
+    )
+    return [dict(row) for row in rows]
+
+
+@router.get("/connections/due")
+def internal_connections_due(
+    session: Annotated[Session, Depends(get_session)],
+    _service: Annotated[str, Depends(require_service)],
+) -> list[dict[str, Any]]:
+    rows = (
+        session.execute(
+            select(repo_connections).where(
+                text(
+                    "enabled = true "
+                    "AND (last_polled_at IS NULL "
+                    "OR last_polled_at < now() - poll_interval_seconds * interval '1 second')"
+                )
+            )
+        )
         .mappings()
         .all()
     )
