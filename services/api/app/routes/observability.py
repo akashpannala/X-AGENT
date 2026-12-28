@@ -211,7 +211,7 @@ def internal_runtime_logs(
     session: Annotated[Session, Depends(get_session)],
     _service: Annotated[str, Depends(require_service)],
     since: datetime | None = None,
-    limit: int = Query(default=5000, ge=1, le=10000),
+    limit: int = Query(default=500, ge=1, le=500),
 ) -> list[dict[str, Any]]:
     statement = select(runtime_logs).where(
         runtime_logs.c.expires_at > datetime.now(timezone.utc)
@@ -233,6 +233,11 @@ def purge_expired_runtime_logs(
     session: Annotated[Session, Depends(get_session)],
     _service: Annotated[str, Depends(require_service)],
 ) -> dict[str, int]:
+    return purge_expired_logs(session)
+
+
+def purge_expired_logs(session: Session) -> dict[str, int]:
+    """Delete all expired runtime log records."""
     result = session.execute(
         delete(runtime_logs).where(
             runtime_logs.c.expires_at <= datetime.now(timezone.utc)

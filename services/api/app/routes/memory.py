@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from ..auth import require_service_or_user, require_user
 from ..db import get_session
-from ..memory import hash_embedding
+from ..memory import normalize_query
 from ..models import journal_entries, kb_chunks, snapshots
 from ..scoping import owned_project
 
@@ -50,7 +50,6 @@ def add_kb_chunk(
             ref_id=body.ref_id,
             title=body.title,
             text=body.text,
-            embedding=hash_embedding(body.text),
         )
         .on_conflict_do_nothing(index_elements=[kb_chunks.c.id])
     )
@@ -88,8 +87,7 @@ def search_kb(
 ) -> dict[str, Any]:
     if reader != "service":
         owned_project(session, body.project_id, reader)
-    embedding = hash_embedding(body.query)
-    distance = kb_chunks.c.embedding.cosine_distance(embedding).label("distance")
+    query_pattern = normalize_query(body.query)
     statement = (
         select(
             kb_chunks.c.id,
@@ -97,10 +95,10 @@ def search_kb(
             kb_chunks.c.ref_id,
             kb_chunks.c.title,
             kb_chunks.c.text,
-            distance,
         )
         .where(kb_chunks.c.project_id == body.project_id)
-        .order_by(distance)
+        .where(kb_chunks.c.text.ilike(query_pattern))
+        .order_by(kb_chunks.c.id)
         .limit(body.limit)
     )
     rows = [dict(row) for row in session.execute(statement).mappings().all()]
@@ -157,8 +155,7 @@ def memory_context(
             break
 
     query = " ".join(value for value in (method, path) if value) or "application context"
-    embedding = hash_embedding(query)
-    distance = kb_chunks.c.embedding.cosine_distance(embedding).label("distance")
+    query_pattern = normalize_query(query)
     kb_rows = (
         session.execute(
             select(
@@ -167,10 +164,10 @@ def memory_context(
                 kb_chunks.c.ref_id,
                 kb_chunks.c.title,
                 kb_chunks.c.text,
-                distance,
             )
             .where(kb_chunks.c.project_id == project_id)
-            .order_by(distance)
+            .where(kb_chunks.c.text.ilike(query_pattern))
+            .order_by(kb_chunks.c.id)
             .limit(5)
         )
         .mappings()

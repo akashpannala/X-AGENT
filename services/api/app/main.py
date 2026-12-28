@@ -1,11 +1,13 @@
 from contextlib import asynccontextmanager
 from collections.abc import AsyncIterator
+import threading
+import time
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import get_settings
-from .db import configure
+from .db import configure, get_session
 from .routes import (
     alerts,
     auth,
@@ -20,12 +22,30 @@ from .routes import (
     reviews,
     snapshots,
 )
+from .routes.observability import purge_expired_logs
+
+
+_PURGE_INTERVAL_SECONDS = 300  # 5 minutes
+
+
+def _purge_loop() -> None:
+    """Background thread that periodically purges expired runtime logs."""
+    while True:
+        time.sleep(_PURGE_INTERVAL_SECONDS)
+        try:
+            with next(get_session()) as session:
+                purge_expired_logs(session)
+        except Exception:
+            pass  # never let the purge thread crash
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     configure(settings.database_url)
+    # Start background purge thread for expired runtime logs
+    purge_thread = threading.Thread(target=_purge_loop, daemon=True)
+    purge_thread.start()
     yield
 
 
