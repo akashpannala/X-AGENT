@@ -12,7 +12,6 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
-from pgvector.sqlalchemy import Vector
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 
 metadata = MetaData()
@@ -251,7 +250,6 @@ kb_chunks = Table(
     Column("ref_id", String(128), nullable=True),
     Column("title", Text, nullable=True),
     Column("text", Text, nullable=False),
-    Column("embedding", Vector(384), nullable=True),
 )
 
 
