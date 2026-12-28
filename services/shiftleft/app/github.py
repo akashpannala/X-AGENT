@@ -189,7 +189,7 @@ class GitHubClient:
         state: str = "all",
         sort: str = "updated",
         direction: str = "desc",
-        per_page: int = 50,
+        per_page: int = 100,
     ) -> list[dict[str, Any]]:
         return self._request(
             "GET",
