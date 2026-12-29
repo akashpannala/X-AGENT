@@ -96,11 +96,11 @@ class Poller:
             project_id=project_id,
         )
         print(f"connector: polling {repo}", flush=True)
-        for pull in client.list_pulls(state="open"):
+        for pull in client.list_pulls(state="open", per_page=100):
             self._review_pull(project_id, connection, client, path, token, pull)
 
         created = _parse(str(connection["created_at"])) if connection.get("created_at") else None
-        for pull in client.list_pulls(state="closed"):
+        for pull in client.list_pulls(state="closed", per_page=100):
             self._record_merge(
                 project_id, connection, client, path, token, pull, created
             )

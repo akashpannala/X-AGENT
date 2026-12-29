@@ -36,7 +36,7 @@ class FakeGithub:
         self.statuses: list[tuple[str, str, str, str | None]] = []
         self.reviews: list[tuple[int, str, str]] = []
 
-    def list_pulls(self, state="all", **_kwargs):
+    def list_pulls(self, state="all", per_page=100, **_kwargs):
         return self._open if state == "open" else self._closed
 
     def get_pull_files(self, _number):
