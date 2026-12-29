@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 os.environ["DATABASE_URL"] = "postgresql+psycopg://user:pass@localhost:5432/db"
 os.environ["SERVICE_TOKEN"] = "test-service-token"
 os.environ["SESSION_SECRET"] = "test-session-secret"
-os.environ["SECRET_ENCRYPTION_KEY"] = "test-encryption-key"
+os.environ["SECRET_ENCRYPTION_KEY"] = "VECNVSyNkz2Rj87P--qOoNHZwZUTNdBW_bFmWxJp8cw="
 os.environ["AUTH_MODE"] = "supabase"
 os.environ["SUPABASE_URL"] = "https://test.supabase.co"
 os.environ["SUPABASE_PUBLISHABLE_KEY"] = "sb_publishable_test"
