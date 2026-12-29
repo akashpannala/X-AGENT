@@ -1,5 +1,6 @@
 from hashlib import sha256
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.db import get_session
@@ -175,3 +176,21 @@ def test_create_journal_entry_with_user_token(
 
 def test_list_journal_requires_user(client: TestClient) -> None:
     assert client.get("/journal?project_id=project-1").status_code == 401
+
+
+def test_source_id_rejects_non_serializable_raw() -> None:
+    from datetime import datetime, timezone
+
+    from fastapi import HTTPException
+
+    from app.routes.observability import _source_id
+    from app.routes.observability import RuntimeLogIn
+
+    event = RuntimeLogIn(
+        ts=datetime.now(timezone.utc),
+        src_ip="10.0.0.1",
+        raw={"key": object()},
+    )
+    with pytest.raises(HTTPException) as exc:
+        _source_id(event, datetime.now(timezone.utc))
+    assert exc.value.status_code == 422
