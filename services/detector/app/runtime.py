@@ -71,8 +71,8 @@ def alert_payload(alert: dict[str, Any]) -> dict[str, Any]:
         "endpoints": alert.get("endpoints", []),
         "app_version": alert.get("app_version", ""),
         "model_versions": alert.get("model_versions", {}),
-        "auto_banned": bool(alert.get("auto_ban", False)),
-        "status": "alert_posted",
+        "auto_banned": bool(alert.get("auto_banned", False)),
+        "status": alert.get("status", "alert_posted"),
     }
 
 
@@ -110,14 +110,7 @@ def process_window(
         "score": scored.get("score", 0.0),
         "window": {key: row.get(key) for key in window_keys},
     }
-    try:
-        response = _post(
-            f"{api_url.rstrip('/')}/alerts", service_token, alert_payload(alert)
-        )
-    except Exception as exc:
-        logger.warning("Failed to post alert for project %s: %s", project_id, exc)
-        return None
-    alert_id = response.get("alert_id") if isinstance(response, dict) else None
+    alert_id = alert_id_for(alert)
     try:
         decision = _post(
             f"{api_url.rstrip('/')}/internal/enforcement/decision",
@@ -133,12 +126,60 @@ def process_window(
     except Exception as exc:
         logger.warning("Enforcement decision failed for project %s: %s", project_id, exc)
         decision = {}
+    alert["auto_banned"] = bool(
+        decision.get("auto_banned", decision.get("banned", False))
+    )
+    alert["status"] = "auto_banned" if alert["auto_banned"] else "alert_posted"
+    try:
+        response = _post(
+            f"{api_url.rstrip('/')}/alerts", service_token, alert_payload(alert)
+        )
+    except Exception as exc:
+        logger.warning("Failed to post alert for project %s: %s", project_id, exc)
+        return None
+    posted_alert_id = response.get("alert_id") if isinstance(response, dict) else None
     return {
         "project_id": project_id,
-        "alert_id": alert_id,
+        "alert_id": posted_alert_id or alert_id,
         "score": scored,
         "enforcement": decision,
     }
+
+
+def _runtime_logs_from_api(
+    api_url: str,
+    token: str,
+    since: datetime,
+    *,
+    limit: int = 500,
+) -> list[dict[str, Any]]:
+    logs: list[dict[str, Any]] = []
+    cursor_ts: str | None = None
+    cursor_id: str | None = None
+    for _ in range(1000):
+        params: dict[str, Any] = {
+            "since": since.isoformat(),
+            "limit": limit,
+        }
+        if cursor_ts is not None and cursor_id is not None:
+            params["cursor_ts"] = cursor_ts
+            params["cursor_id"] = cursor_id
+        query = urllib.parse.urlencode(params)
+        batch = _get(
+            f"{api_url.rstrip('/')}/internal/telemetry/runtime-logs?{query}",
+            token,
+        )
+        if not isinstance(batch, list) or not batch:
+            break
+        logs.extend(batch)
+        if len(batch) < limit:
+            break
+        last = batch[-1]
+        cursor_ts = last.get("ts")
+        cursor_id = last.get("id")
+        if not cursor_ts or not cursor_id:
+            break
+    return logs
 
 
 def run_once(
@@ -173,13 +214,7 @@ def run_once_from_api(
     scorer = load_scorer()
     token = service_token or os.environ.get("SERVICE_TOKEN", "")
     since = datetime.now(timezone.utc) - timedelta(seconds=lookback_seconds)
-    query = urllib.parse.urlencode({"since": since.isoformat()})
-    logs = _get(
-        f"{api_url.rstrip('/')}/internal/telemetry/runtime-logs?{query}",
-        token,
-    )
-    if not isinstance(logs, list):
-        return []
+    logs = _runtime_logs_from_api(api_url, token, since)
     results: list[dict[str, Any]] = []
     for row in build_live_windows(logs):
         result = process_window(row, scorer, api_url, token)

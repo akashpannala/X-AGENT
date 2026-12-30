@@ -3,7 +3,7 @@ from fastapi.testclient import TestClient
 from app.config import get_settings
 from app.crypto import decrypt_token, encrypt_token, token_hint
 from app.github_app import GitHubAppError
-from app.routes.connections import normalize_repo
+from app.routes.connections import normalize_repo, verify_github
 from test_api import (  # noqa: F401 - pytest fixtures imported for collection
     SERVICE_HEADERS,
     USER_HEADERS,
@@ -365,3 +365,28 @@ def test_internal_latest_snapshot_is_project_scoped(
     assert response.status_code == 200
     params = fake_session.statements[0].compile().params
     assert "p1" in params.values()
+
+
+def test_verify_github_uses_token_hash_and_caches(monkeypatch) -> None:
+    import app.routes.connections as connections
+
+    connections._github_cache.clear()
+    calls: list[str] = []
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    def fake_urlopen(request, timeout):
+        calls.append(request.full_url)
+        return Response()
+
+    monkeypatch.setattr(connections.urllib.request, "urlopen", fake_urlopen)
+    assert verify_github("owner/name", "token-one") is None
+    assert verify_github("owner/name", "token-one") is None
+    assert calls == ["https://api.github.com/repos/owner/name"]
+    assert verify_github("owner/name", "token-two") is None
+    assert len(calls) == 2

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from app.gate import Finding
 
-from connector.merge import build_merge_payloads
+from connector.merge import build_merge_bundle
 from connector.poller import Poller
 from connector.quality import run_ruff
 from connector.repo import workspace_path
@@ -291,9 +291,9 @@ def test_poller_skips_old_merges(tmp_path: Path, monkeypatch) -> None:
     assert api.snapshots == []
 
 
-def test_merge_payloads_without_review(tmp_path: Path) -> None:
+def test_merge_bundle_without_review(tmp_path: Path) -> None:
     repo = _write_repo(tmp_path)
-    snapshot, journal = build_merge_payloads(
+    snapshot, journal, _diff = build_merge_bundle(
         repo,
         project_id="proj-1",
         repo="owner/name",
@@ -310,3 +310,83 @@ def test_merge_payloads_without_review(tmp_path: Path) -> None:
     assert journal[0]["project_id"] == "proj-1"
     assert journal[0]["kind"] == "pr_merge"
     assert "diff" in snapshot
+
+
+def test_poller_fails_closed_when_reviewer_missing(tmp_path: Path, monkeypatch) -> None:
+    repo = _write_repo(tmp_path)
+    api = FakeApi(_connection())
+    github = FakeGithub(
+        open_pulls=[{"number": 5, "head": {"sha": "headsha"}}],
+        files=[{"filename": "app.py", "patch": "@@ -0,0 +1 @@\n+eval(x)"}],
+    )
+    monkeypatch.setattr(
+        "connector.poller.workspace.ensure_repo", lambda *a, **k: repo
+    )
+    monkeypatch.setattr("connector.poller.workspace.checkout", lambda *a, **k: None)
+    poller = Poller(
+        api,
+        _settings(tmp_path),
+        None,  # type: ignore[arg-type]
+        github_factory=lambda _token, _repo: github,
+    )
+    assert poller.run_once() == []
+    assert github.statuses[0][1] == "failure"
+    assert api.reviews[0]["state"] == "failure"
+    assert "error" in api.reviews[0]["findings"]
+
+
+def test_poller_fails_closed_when_review_raises(tmp_path: Path, monkeypatch) -> None:
+    repo = _write_repo(tmp_path)
+    api = FakeApi(_connection())
+    github = FakeGithub(
+        open_pulls=[{"number": 5, "head": {"sha": "headsha"}}],
+        files=[{"filename": "app.py", "patch": "@@ -0,0 +1 @@\n+eval(x)"}],
+    )
+    monkeypatch.setattr(
+        "connector.poller.workspace.ensure_repo", lambda *a, **k: repo
+    )
+    monkeypatch.setattr("connector.poller.workspace.checkout", lambda *a, **k: None)
+
+    class BrokenReviewer:
+        def review(self, unit):
+            raise RuntimeError("model crashed")
+
+    poller = Poller(
+        api,
+        _settings(tmp_path),
+        BrokenReviewer(),
+        github_factory=lambda _token, _repo: github,
+    )
+    assert poller.run_once() == []
+    assert github.statuses[0][1] == "failure"
+    assert "model crashed" in api.reviews[0]["findings"]["error"]
+
+
+def test_poller_paginates_closed_pulls(tmp_path: Path, monkeypatch) -> None:
+    repo = _write_repo(tmp_path)
+    api = FakeApi(_connection())
+    seen_pages: list[int] = []
+
+    class PagedGithub(FakeGithub):
+        def list_pulls(self, state="all", per_page=100, page=1, **_kwargs):
+            if state != "closed":
+                return []
+            seen_pages.append(page)
+            if page == 1:
+                return [{"number": index} for index in range(100)]
+            if page == 2:
+                return [{"number": 100}]
+            return []
+
+    github = PagedGithub()
+    monkeypatch.setattr(
+        "connector.poller.workspace.ensure_repo", lambda *a, **k: repo
+    )
+    monkeypatch.setattr("connector.poller.workspace.checkout", lambda *a, **k: None)
+    Poller(
+        api,
+        _settings(tmp_path),
+        FakeReviewer(),
+        github_factory=lambda _token, _repo: github,
+    ).run_once()
+    assert seen_pages == [1, 2]

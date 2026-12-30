@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any, Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy import bindparam, delete, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -76,6 +76,37 @@ def is_allowlisted(session: Session, project_id: str, ip: str) -> bool:
         .first()
     )
     return row is not None
+
+
+def _expire_stale_bans(
+    session: Session, project_id: str, ip: str, now: datetime
+) -> None:
+    session.execute(
+        bans.update()
+        .where(
+            bans.c.project_id == project_id,
+            bans.c.ip == ip,
+            bans.c.revoked_at.is_(None),
+            bans.c.expires_at <= now,
+        )
+        .values(revoked_at=now, sync_state="pending")
+    )
+
+
+def expire_stale_bans(
+    session: Session, now: datetime | None = None
+) -> int:
+    now = now or datetime.now(timezone.utc)
+    result = session.execute(
+        bans.update()
+        .where(
+            bans.c.revoked_at.is_(None),
+            bans.c.expires_at <= now,
+        )
+        .values(revoked_at=now, sync_state="pending")
+    )
+    session.commit()
+    return max(int(result.rowcount or 0), 0)
 
 
 def active_ban(
@@ -186,15 +217,21 @@ def list_bans(
     project_id: str,
     session: Annotated[Session, Depends(get_session)],
     user_id: Annotated[str, Depends(require_user)],
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
 ) -> list[dict[str, Any]]:
     owned_project(session, project_id, user_id)
     return [
         dict(row)
         for row in session.execute(
             select(bans)
-            .where(bans.c.project_id == project_id)
-            .order_by(bans.c.created_at.desc())
-            .limit(100)
+            .where(
+                bans.c.project_id == project_id,
+                bans.c.sync_state != "removed",
+            )
+            .order_by(bans.c.created_at.desc(), bans.c.id.desc())
+            .limit(limit)
+            .offset(offset)
         )
         .mappings()
         .all()
@@ -219,6 +256,7 @@ def manual_ban(
             "expires_at": existing["expires_at"],
         }
     now = datetime.now(timezone.utc)
+    _expire_stale_bans(session, body.project_id, body.ip, now)
     ban_id = uuid4().hex
     expires_at = now + timedelta(minutes=body.duration_minutes)
     session.execute(
@@ -289,14 +327,21 @@ def internal_bans(
     project_id: str,
     session: Annotated[Session, Depends(get_session)],
     _service: Annotated[str, Depends(require_service)],
+    limit: int = Query(default=500, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
 ) -> list[dict[str, Any]]:
     _project_exists(session, project_id)
     return [
         dict(row)
         for row in session.execute(
             select(bans)
-            .where(bans.c.project_id == project_id)
-            .order_by(bans.c.created_at)
+            .where(
+                bans.c.project_id == project_id,
+                bans.c.sync_state != "removed",
+            )
+            .order_by(bans.c.created_at, bans.c.id)
+            .limit(limit)
+            .offset(offset)
         )
         .mappings()
         .all()
@@ -383,6 +428,7 @@ def enforcement_decision(
     ban = None
     if should_auto_ban(body.score, body.predicted_class, allowed, settings):
         now = datetime.now(timezone.utc)
+        _expire_stale_bans(session, body.project_id, body.ip, now)
         ban_id = uuid4().hex
         expires_at = now + timedelta(minutes=15)
         session.execute(

@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import sys
 import time
+from hashlib import sha256
 from typing import Any
 
 from .api import ApiClient, ModelGateway
@@ -23,27 +24,26 @@ REPORT_FIELDS = (
 )
 
 
+def _failure_run_id(project_id: str, alert_id: str, status: str) -> str:
+    key = f"{project_id}:{alert_id}:report_workflow:{status}"
+    return sha256(key.encode("utf-8")).hexdigest()[:32]
+
+
 def run_once(api: ApiClient, gateway: ModelGateway) -> list[str]:
     """Investigate alerts that do not yet have a report."""
 
     handled: list[str] = []
     graph = build_graph()
     try:
-        existing = {row.get("alert_id") for row in api.reports()}
+        alerts = api.unreported_alerts()
     except Exception as exc:
-        logger.warning("Failed to fetch existing reports: %s", exc)
-        existing = set()
-
-    try:
-        alerts = api.alerts()
-    except Exception as exc:
-        logger.warning("Failed to fetch alerts: %s", exc)
+        logger.warning("Failed to fetch unreported alerts: %s", exc)
         return handled
 
     for alert in alerts:
         alert_id = str(alert.get("id") or "")
         project_id = str(alert.get("project_id") or "")
-        if not project_id or not alert_id or alert_id in existing:
+        if not project_id or not alert_id:
             continue
 
         try:
@@ -64,6 +64,9 @@ def run_once(api: ApiClient, gateway: ModelGateway) -> list[str]:
             logger.warning("Model gateway report failed for alert %s: %s", alert_id, exc)
             api.post_agent_run(
                 {
+                    "run_id": _failure_run_id(
+                        project_id, alert_id, "gateway_error"
+                    ),
                     "project_id": project_id,
                     "alert_id": alert_id,
                     "agent": "report_workflow",
@@ -92,23 +95,24 @@ def run_once(api: ApiClient, gateway: ModelGateway) -> list[str]:
                 logger.warning("Graph invoke failed for alert %s: %s", alert_id, exc)
             try:
                 api.post_report(payload)
-                existing.add(alert_id)
                 handled.append(alert_id)
             except Exception as exc:
                 logger.warning("Failed to post report for alert %s: %s", alert_id, exc)
         else:
+            status = (
+                response.get("status")
+                if isinstance(response, dict)
+                else "no_report"
+            ) or "no_report"
             try:
                 api.post_agent_run(
                     {
+                        "run_id": _failure_run_id(project_id, alert_id, str(status)),
                         "project_id": project_id,
                         "alert_id": alert_id,
                         "agent": "report_workflow",
                         "input": {"alert_id": alert_id},
-                        "output": {
-                            "status": response.get("status")
-                            if isinstance(response, dict)
-                            else "no_report"
-                        },
+                        "output": {"status": status},
                         "model": response.get("model")
                         if isinstance(response, dict)
                         else None,

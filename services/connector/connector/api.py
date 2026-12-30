@@ -158,8 +158,33 @@ class ApiClient:
             },
         )
 
-    def list_unprocessed_webhook_events(self) -> list[dict[str, Any]]:
-        return self._request("GET", "/internal/webhook-events?processed=false") or []
+    def list_unprocessed_webhook_events(
+        self, limit: int = 500
+    ) -> list[dict[str, Any]]:
+        events: list[dict[str, Any]] = []
+        cursor_created_at: str | None = None
+        cursor_id: str | None = None
+        while True:
+            query: dict[str, Any] = {"processed": "false", "limit": limit}
+            if cursor_created_at is not None and cursor_id is not None:
+                query["cursor_created_at"] = cursor_created_at
+                query["cursor_id"] = cursor_id
+            batch = (
+                self._request(
+                    "GET",
+                    f"/internal/webhook-events?{urllib.parse.urlencode(query)}",
+                )
+                or []
+            )
+            events.extend(batch)
+            if len(batch) < limit:
+                break
+            last = batch[-1]
+            cursor_created_at = last.get("created_at")
+            cursor_id = last.get("id")
+            if not cursor_created_at or not cursor_id:
+                break
+        return events
 
     def mark_webhook_event_processed(self, event_id: str) -> None:
         self._request(

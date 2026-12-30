@@ -38,8 +38,34 @@ class ApiClient:
             raise ApiError(f"API {method} {path} failed ({exc.code}): {detail}") from exc
         return json.loads(body) if body else None
 
-    def alerts(self) -> list[dict[str, Any]]:
-        return self._request("GET", "/internal/alerts") or []
+    def alerts(
+        self,
+        *,
+        unreported: bool = False,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
+        query = urllib.parse.urlencode(
+            {
+                "unreported": "true" if unreported else "false",
+                "limit": limit,
+                "offset": offset,
+            }
+        )
+        return self._request("GET", f"/internal/alerts?{query}") or []
+
+    def unreported_alerts(self, limit: int = 500) -> list[dict[str, Any]]:
+        alerts: list[dict[str, Any]] = []
+        offset = 0
+        for _ in range(1000):
+            batch = self.alerts(unreported=True, limit=limit, offset=offset)
+            if not batch:
+                break
+            alerts.extend(batch)
+            if len(batch) < limit:
+                break
+            offset += len(batch)
+        return alerts
 
     def reports(self) -> list[dict[str, Any]]:
         return self._request("GET", "/internal/reports") or []

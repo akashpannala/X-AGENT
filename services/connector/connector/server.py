@@ -34,13 +34,19 @@ class RateLimiter:
 
     def is_allowed(self, key: str) -> bool:
         now = time.time()
+        cutoff = now - self.window_seconds
         with self._lock:
-            requests = self._requests[key]
-            cutoff = now - self.window_seconds
-            requests[:] = [t for t in requests if t > cutoff]
+            for existing_key in list(self._requests):
+                kept = [t for t in self._requests[existing_key] if t > cutoff]
+                if kept:
+                    self._requests[existing_key] = kept
+                else:
+                    del self._requests[existing_key]
+            requests = self._requests.get(key, [])
             if len(requests) >= self.max_requests:
                 return False
             requests.append(now)
+            self._requests[key] = requests
             return True
 
 
@@ -73,13 +79,21 @@ class TriggerWorker:
         events = api.list_unprocessed_webhook_events()
         count = 0
         for event in events:
-            item = {
-                "kind": event.get("kind", ""),
-                "installation_id": event.get("installation_id"),
-                "repository_id": event.get("repository_id"),
-                "payload": event.get("payload", {}),
-                "_webhook_event_id": event.get("id"),
-            }
+            payload = event.get("payload")
+            payload = dict(payload) if isinstance(payload, dict) else {}
+            if "kind" in payload or "installation_id" in payload:
+                item = payload
+                item.setdefault("kind", event.get("kind", ""))
+                item.setdefault("installation_id", event.get("installation_id"))
+                item.setdefault("repository_id", event.get("repository_id"))
+            else:
+                item = {
+                    "kind": event.get("kind", ""),
+                    "installation_id": event.get("installation_id"),
+                    "repository_id": event.get("repository_id"),
+                    **payload,
+                }
+            item["_webhook_event_id"] = event.get("id")
             if self.trigger(item):
                 count += 1
         return count
@@ -263,8 +277,10 @@ def _verify_signature(secret: str, body: bytes, signature: str | None) -> None:
         )
 
 
-def create_app(settings: Settings, poller: Poller) -> FastAPI:
-    worker = TriggerWorker(poller)
+def create_app(
+    settings: Settings, poller: Poller, worker: TriggerWorker | None = None
+) -> FastAPI:
+    worker = worker or TriggerWorker(poller)
     app = FastAPI(title="CyberGuardian Connector", version="1.0.0")
 
     @app.get("/health")
@@ -277,9 +293,9 @@ def create_app(settings: Settings, poller: Poller) -> FastAPI:
         response: Response,
         x_hub_signature_256: str | None = Header(default=None),
         x_github_event: str | None = Header(default=None),
+        x_github_delivery: str | None = Header(default=None),
     ) -> dict[str, str]:
-        forwarded = request.headers.get("x-forwarded-for", "")
-        client_ip = forwarded.split(",")[0].strip() if forwarded else (
+        client_ip = request.headers.get("x-real-ip", "").strip() or (
             request.client.host if request.client else "unknown"
         )
         if not _webhook_rate_limiter.is_allowed(client_ip):
@@ -313,17 +329,24 @@ def create_app(settings: Settings, poller: Poller) -> FastAPI:
         # Persist events to database via API for crash recovery
         api = getattr(poller, "api", None)
         if api is not None:
-            for item in items:
+            delivery = (x_github_delivery or "").strip() or uuid.uuid4().hex
+            for index, item in enumerate(items):
+                event_id = f"{delivery}:{index}"
                 try:
                     api.create_webhook_event(
-                        event_id=str(uuid.uuid4()),
+                        event_id=event_id,
                         kind=item.get("kind", ""),
                         installation_id=item.get("installation_id"),
                         repository_id=item.get("repository_id"),
-                        payload=item.get("payload", {}),
+                        payload=item,
                     )
+                    item["_webhook_event_id"] = event_id
                 except Exception as exc:
                     print(f"connector: failed to persist webhook event: {exc}", flush=True)
+                    raise HTTPException(
+                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        detail="failed to persist webhook event",
+                    ) from exc
 
         queued = [worker.trigger(item) for item in items]
         response.status_code = status.HTTP_202_ACCEPTED
@@ -352,5 +375,5 @@ def serve(settings: Settings, poller: Poller) -> None:
             logging.getLogger("cyberguardian.connector").warning(
                 "Failed to replay webhook events: %s", exc
             )
-    app = create_app(settings, poller)
+    app = create_app(settings, poller, worker)
     uvicorn.run(app, host=settings.http_host, port=settings.http_port, log_level="info")

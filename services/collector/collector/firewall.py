@@ -96,6 +96,13 @@ def _latest_active_by_ip(
     return latest
 
 
+def _sync_updates(
+    api: ApiClient, project_id: str, updates: list[dict[str, Any]]
+) -> None:
+    for offset in range(0, len(updates), 1000):
+        api.sync_bans(project_id, updates[offset : offset + 1000])
+
+
 def _failure_updates(
     bans: list[dict[str, Any]], now: datetime, error: str
 ) -> list[dict[str, Any]]:
@@ -161,7 +168,7 @@ def sync_project_bans(
             errors.append(f"{project_id}: {message}")
             updates = _failure_updates(bans, now, message)
             if updates:
-                api.sync_bans(project_id, updates)
+                _sync_updates(api, project_id, updates)
             return errors
 
         needs_put = _signatures(owned) != _signatures(desired)
@@ -234,14 +241,14 @@ def sync_project_bans(
                     }
                 )
         if updates:
-            api.sync_bans(project_id, updates)
+            _sync_updates(api, project_id, updates)
     except Exception as exc:  # noqa: BLE001 - isolate per-project failures
         message = str(exc)[:1000] or exc.__class__.__name__
         errors.append(f"{project_id}: ban sync failed: {message}")
         updates = _failure_updates(bans, now, message)
         if updates:
             try:
-                api.sync_bans(project_id, updates)
+                _sync_updates(api, project_id, updates)
             except Exception as sync_exc:  # noqa: BLE001
                 errors.append(
                     f"{project_id}: ban status update failed: {sync_exc}"

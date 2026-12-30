@@ -4,7 +4,7 @@ CyberGuardian is a self-hosted hybrid cybersecurity platform that connects **shi
 
 > **Project status:** CyberGuardian is under active development. Release **v1.0.0** ships the **shift-left stack** (sprints S0–S3) through a dashboard-driven GitHub App connector: install the GitHub App on a repository, review with the Qwen2.5-Coder soft-prompt gate, post one comment, set the `cyberguardian/gate` status, and on merge write a snapshot plus journal entry through the API.
 >
-> The current `dev` branch adds **multi-tenant project plumbing and an S4–S6b working skeleton, not sprint-complete results**: manually provisioned Supabase accounts with owner-scoped projects; project-scoped shift-left, runtime logs, alerts, reports, memory, allowlist, and bans; a Vercel runtime log collector with Firewall ban sync; detector activation; dashboard project/workspace views; and a three-slot model gateway. **All model modes require explicit backend configuration:** AI Studio for the model API, remote detector for detection, Qwen soft-prompt for connector review. No stub fallbacks exist; no findings, reports, or bans are produced without real model backends. Real sprint exit checks, real model/API keys, live Vercel verification, and real datasets are still required before claiming S4–S6b complete.
+> The current `dev` branch adds **multi-tenant project plumbing and an S4–S6b working skeleton, not sprint-complete results**: manually provisioned Supabase accounts with owner-scoped projects; project-scoped shift-left, runtime logs, alerts, reports, memory, allowlist, and bans; a Vercel runtime log collector with Firewall ban sync; detector activation; dashboard project/workspace views; and a report-only model gateway. **All model modes require explicit backend configuration:** AI Studio for the model API, remote detector for detection, Qwen soft-prompt for connector review. No stub fallbacks exist; no findings, reports, or bans are produced without real model backends. Real sprint exit checks, real model/API keys, live Vercel verification, and real datasets are still required before claiming S4–S6b complete.
 
 ## Architecture
 
@@ -44,7 +44,7 @@ CyberGuardian/
 │   ├── connector/         GitHub App webhook connector and targeted poll worker
 │   ├── collector/         Vercel runtime log collector and Firewall ban sync
 │   ├── shiftleft/         AST extraction, reviewer gate, snapshot writer
-│   ├── model_api/         pluggable 3-slot model gateway (stub by default)
+│   ├── model_api/         report-only AI Studio model gateway
 │   └── detector/          feature/training code, LightGBM + Isolation Forest
 ├── deploy/                Docker Compose and environment template
 └── assets/                repository images
@@ -84,7 +84,7 @@ To run the stack with Supabase:
 2. Create dashboard users manually in Supabase Auth with signup disabled. There is no admin role: any authenticated user can create projects and can access only projects they own.
 3. Configure the remote detector URL/token and run `docker compose --env-file deploy/.env -f deploy/docker-compose.yml up -d --build`. The API runs `alembic upgrade head` against `DATABASE_URL` on start.
 4. Create a GitHub App with callback URL `https://<domain>/api/integrations/github/callback` and webhook URL `https://<domain>/hooks/github`. Grant repository permissions Contents read, Pull requests read/write, Issues write, Commit statuses read/write, and Metadata read; subscribe to `pull_request`, `installation`, and `installation_repositories`. Put `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_WEBHOOK_SECRET`, `GITHUB_APP_PRIVATE_KEY_PATH=/run/secrets/github-app.pem`, and `DASHBOARD_URL` in `deploy/.env`, and store the private key at `deploy/github-app.pem` with mode `600`. Never commit the key.
-5. Open `http://127.0.0.1:5173/` (or the host port set by `HTTP_PORT`) and sign in with the Supabase user email/password. The dashboard is served by nginx, which proxies `/api/` to the API and `/hooks/github` to the connector. The API health endpoint is `/api/health`.
+5. Open `http://127.0.0.1/` (or the host port set by `HTTP_PORT`) and sign in with the Supabase user email/password. The dashboard is served by nginx, which proxies `/api/` to the API and `/hooks/github` to the connector. The API health endpoint is `/api/health`.
 
 ### Projects and the dashboard workspace
 
@@ -105,7 +105,7 @@ The Vercel collector pulls runtime logs server-side per configured project; ther
 
 The app container's detector worker always runs in remote mode: it pulls project-scoped runtime logs from the API, builds 10s/60s/300s windows, calls the remote detector API, and posts alerts/enforcement requests. The trained artifact lives only in the separately deployed detector service, not in this image. Set `DETECTOR_REMOTE_URL` and `DETECTOR_REMOTE_TOKEN`; the app container runs no local LightGBM model and never auto-bans from unknown-anomaly alerts.
 
-`MODEL_API_MODE=ai_studio` and `AGENTS_MODE=ai_studio` require explicit AI Studio configuration: `MODEL_API_AI_STUDIO_API_KEY`, `MODEL_API_LEFT_SHIFT_MODEL`, `MODEL_API_AGENTS_MODEL`; no key or model ID is guessed. The remote detector uses `AUTO_BAN_THRESHOLD` calibrated for its artifact.
+`MODEL_API_MODE=ai_studio` and `AGENTS_MODE=ai_studio` require explicit AI Studio configuration: `MODEL_API_AI_STUDIO_API_KEY` and `MODEL_API_AGENTS_MODEL`; no key or model ID is guessed. The code reviewer runs the local Qwen soft-prompt in the connector. The remote detector uses `AUTO_BAN_THRESHOLD` calibrated for its artifact.
 
 For development without Docker:
 
@@ -153,7 +153,7 @@ The `dev` skeleton adds plumbing for S4–S6b but does not claim their exit chec
 
 - Supabase Auth verification in FastAPI (Supabase only; no local fallback), dashboard sign-in/token handling, manually provisioned users, and owner-scoped project CRUD with GitHub App installation state and encrypted write-only Vercel tokens.
 - Project-scoped API resources for shift-left reviews/snapshots/journal, runtime logs, alerts, reports, agent runs, memory/knowledge base, allowlist, bans, and enforcement decisions.
-- Three model API slots behind `services/model_api`: left-shift review, runtime detector score, and agents report. AI Studio mode requires explicit API key and model IDs; no stub fallbacks exist.
+- Report-only model gateway behind `services/model_api` for the agents workflow. AI Studio mode requires an explicit API key and model ID; no stub fallbacks exist.
 - Project-scoped Vercel runtime log collector (`services/collector`): streams deployment runtime logs or pulls bounded history, stores normalized request logs through the API with 7-day retention, and exposes owner-scoped log reads. It only stores structured app JSON containing a trusted client IP. The same collector reconciles manual/auto bans to Vercel Firewall with ownership markers and preserves unrelated rules.
 - Project-scoped detector worker activation: pulls unexpired runtime logs from the API, builds 10s/60s/300s windows, posts deterministic project-scoped alerts, and asks the API for enforcement decisions. Remote detector mode requires `DETECTOR_REMOTE_URL`; artifact mode requires a validated local model file.
 - S4 runtime window builders and dataset/training code; the former lab demo app and traffic generator were removed from the repository.

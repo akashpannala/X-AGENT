@@ -15,6 +15,10 @@ class FakeApi:
     def alerts(self) -> list[dict[str, Any]]:
         return self._alerts
 
+    def unreported_alerts(self, limit: int = 500) -> list[dict[str, Any]]:
+        reported = {row.get("alert_id") for row in self._reports}
+        return [alert for alert in self._alerts if alert.get("id") not in reported]
+
     def reports(self) -> list[dict[str, Any]]:
         return self._reports
 
@@ -23,6 +27,7 @@ class FakeApi:
 
     def post_report(self, payload: dict[str, Any]) -> None:
         self.reports_posted.append(payload)
+        self._reports.append(payload)
 
     def post_agent_run(self, payload: dict[str, Any]) -> None:
         self.agent_runs.append(payload)
@@ -47,6 +52,9 @@ def test_gateway_no_report_creates_no_report() -> None:
     assert len(api.agent_runs) == 1
     assert api.agent_runs[0]["project_id"] == "p1"
     assert api.agent_runs[0]["output"]["status"] == "no_report"
+    assert api.agent_runs[0]["run_id"]
+    run_once(api, gateway)  # type: ignore[arg-type]
+    assert api.agent_runs[1]["run_id"] == api.agent_runs[0]["run_id"]
 
 
 def test_alert_without_project_is_skipped() -> None:
@@ -79,3 +87,5 @@ def test_real_style_report_is_created_and_duplicate_alert_skipped() -> None:
     assert api.reports_posted[0]["alert_id"] == "a1"
     assert api.reports_posted[0]["hypothesis"] == "Controlled test hypothesis"
     assert "report_id" not in api.reports_posted[0]
+    run_once(api, gateway)  # type: ignore[arg-type]
+    assert len(api.reports_posted) == 1

@@ -11,13 +11,13 @@ import {
   createProject,
   disconnectGithub,
   listProjects,
-  login,
   startGithubInstall,
   updateProject,
   type Project,
   type ProjectCreateInput,
   type ProjectUpdateInput,
 } from "./api";
+import { signInWithSupabase } from "./auth";
 import { ProjectDetail } from "./ProjectDetail";
 import { supabase, supabaseConfigured } from "./supabase";
 
@@ -133,17 +133,11 @@ export default function App() {
     event.preventDefault();
     setError(null);
     try {
-      let nextToken: string | undefined;
-      if (supabaseConfigured && supabase) {
-        const { data, error: authError } =
-          await supabase.auth.signInWithPassword({ email, password });
-        if (authError || !data.session) {
-          throw new Error(authError?.message ?? "Supabase sign in failed.");
-        }
-        nextToken = data.session.access_token;
-      } else {
-        nextToken = await login(password);
-      }
+      const nextToken = await signInWithSupabase(
+        supabaseConfigured ? supabase : null,
+        email,
+        password,
+      );
       localStorage.setItem(TOKEN_KEY, nextToken);
       localStorage.removeItem(LEGACY_TOKEN_KEY);
       setPassword("");

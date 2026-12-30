@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -20,6 +21,7 @@ class Settings(BaseSettings):
     stream_seconds: int = 30
     history_lookback_seconds: int = 300
     max_lines: int = 5000
+    max_events_per_post: int = Field(default=1000, ge=1, le=1000)
     max_ip_blocks: int = 40
 
     tick_seconds: int = 60

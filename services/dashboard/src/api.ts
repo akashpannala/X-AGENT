@@ -248,19 +248,6 @@ async function requestJson<T>(
   return (await response.json()) as T;
 }
 
-export async function login(password: string): Promise<string> {
-  const response = await fetch(`${API_BASE}/login`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ password }),
-  });
-  if (!response.ok) {
-    throw new Error("Sign in failed. Check the local password.");
-  }
-  const body = (await response.json()) as { token: string };
-  return body.token;
-}
-
 export function listProjects(token: string): Promise<Project[]> {
   return requestJson<Project[]>("/projects", token);
 }

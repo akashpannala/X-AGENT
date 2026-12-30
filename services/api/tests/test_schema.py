@@ -100,6 +100,13 @@ def test_multitenant_keys_include_project_id() -> None:
     )
     assert any(
         isinstance(constraint, UniqueConstraint)
+        and constraint.name == "uq_reports_project_alert"
+        and {column.name for column in constraint.columns}
+        == {"project_id", "alert_id"}
+        for constraint in reports.constraints
+    )
+    assert any(
+        isinstance(constraint, UniqueConstraint)
         and constraint.name == "uq_repo_connections_installation_repo"
         for constraint in repo_connections.constraints
     )

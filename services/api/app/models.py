@@ -173,6 +173,7 @@ reports = Table(
     Column("acknowledged_by", String(128), nullable=True),
     Column("acknowledged_at", DateTime(timezone=True), nullable=True),
     Column("created_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("project_id", "alert_id", name="uq_reports_project_alert"),
 )
 
 

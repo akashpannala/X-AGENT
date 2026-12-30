@@ -3,14 +3,9 @@
 from __future__ import annotations
 
 import argparse
-import io
 import json
 import os
-import subprocess
 import sys
-import tarfile
-import tempfile
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -23,8 +18,8 @@ from .github import (
     merge_outcome,
     render_review_comment,
 )
+from .merge import build_merge_bundle
 from .reviewer import QwenSoftPromptReviewer, Reviewer
-from .snapshot import build_diff, build_snapshot
 from .writer import ApiWriter
 
 
@@ -106,70 +101,6 @@ def run_report(args: argparse.Namespace) -> int:
     return 1 if failed else 0
 
 
-def _snapshot_at(repo: Path, ref: str) -> dict[str, Any] | None:
-    """Materialise a previous commit's tree and build its structural snapshot."""
-
-    try:
-        archive = subprocess.run(
-            ["git", "-C", str(repo), "archive", "--format=tar", ref],
-            check=True,
-            capture_output=True,
-        ).stdout
-    except (FileNotFoundError, subprocess.CalledProcessError):
-        return None
-    with tempfile.TemporaryDirectory() as tmp:
-        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
-            tar.extractall(tmp)
-        return build_snapshot(Path(tmp))
-
-
-def _journal_payloads(
-    current: dict[str, Any],
-    *,
-    project_id: str,
-    commit: str,
-    pr: int | None,
-    author: str | None,
-    check_result: str,
-    override: bool,
-) -> list[dict[str, Any]]:
-    entries: list[dict[str, Any]] = [
-        {
-            "project_id": project_id,
-            "kind": "pr_merge",
-            "author": author,
-            "pr_number": pr,
-            "files": current["files"],
-            "route_keys": [route["key"] for route in current["routes"]],
-            "body": (
-                f"Merged commit {commit} after check '{check_result}'"
-                + (" with override" if override else "")
-                + "."
-            ),
-            "source": "github",
-            "trust_level": "T1",
-        }
-    ]
-    if override:
-        entries.append(
-            {
-                "project_id": project_id,
-                "kind": "override",
-                "author": author,
-                "pr_number": pr,
-                "files": [],
-                "route_keys": [],
-                "body": (
-                    f"Required check '{check_result}' overridden to merge "
-                    f"commit {commit}."
-                ),
-                "source": "github",
-                "trust_level": "T1",
-            }
-        )
-    return entries
-
-
 def _assemble(
     repo: Path,
     *,
@@ -185,41 +116,18 @@ def _assemble(
 ) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
     if not project_id.strip():
         raise ValueError("project_id is required")
-    current = build_snapshot(repo)
-    if previous is None and from_sha:
-        previous = _snapshot_at(repo, from_sha)
-    diff = build_diff(previous, current)
-
-    open_findings = list((gate or {}).get("blocking") or [])
-    data = {
-        **current,
-        "open_findings": open_findings,
-        "check_result": check_result,
-        "override": override,
-    }
-    snapshot_payload: dict[str, Any] = {
-        "project_id": project_id,
-        "commit_sha": commit,
-        "merged_at": datetime.now(timezone.utc).isoformat(),
-        "pr_number": pr,
-        "author": author,
-        "check_result": check_result,
-        "override": override,
-        "data": data,
-        "summary": None,
-        "summary_trust": None,
-    }
-    if from_sha:
-        snapshot_payload["diff"] = {"from_sha": from_sha, "diff": diff}
-    return snapshot_payload, _journal_payloads(
-        current,
+    return build_merge_bundle(
+        repo,
         project_id=project_id,
         commit=commit,
-        pr=pr,
+        pr_number=pr,
         author=author,
+        base_sha=from_sha,
+        gate=gate,
+        previous=previous,
         check_result=check_result,
         override=override,
-    ), diff
+    )
 
 
 def _post(

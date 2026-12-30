@@ -97,7 +97,7 @@ def search_kb(
             kb_chunks.c.text,
         )
         .where(kb_chunks.c.project_id == body.project_id)
-        .where(kb_chunks.c.text.ilike(query_pattern))
+        .where(kb_chunks.c.text.ilike(query_pattern, escape="\\"))
         .order_by(kb_chunks.c.id)
         .limit(body.limit)
     )
@@ -166,7 +166,7 @@ def memory_context(
                 kb_chunks.c.text,
             )
             .where(kb_chunks.c.project_id == project_id)
-            .where(kb_chunks.c.text.ilike(query_pattern))
+            .where(kb_chunks.c.text.ilike(query_pattern, escape="\\"))
             .order_by(kb_chunks.c.id)
             .limit(5)
         )

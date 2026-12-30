@@ -312,3 +312,138 @@ def test_internal_ban_sync_updates_only_target_project(
     assert "bans.id" in applied_sql
     assert "sync_state" in applied_sql
     assert "synced_at" in applied_sql
+
+
+def test_internal_report_uses_project_alert_conflict_target(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    payload = {"project_id": "p1", "alert_id": "a1", "hypothesis": "test"}
+    fake_session.queue({"id": "a1"})
+    response = client.post("/internal/reports", json=payload, headers=SERVICE_HEADERS)
+    assert response.status_code == 200
+    sql = str(fake_session.statements[1].compile())
+    assert "ON CONFLICT (project_id, alert_id) DO NOTHING" in sql
+
+
+def test_manual_ban_expires_stale_bans_before_insert(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    fake_session.queue({"id": "p1", "owner_id": "test-user-123"})
+    response = client.post(
+        "/enforcement/bans",
+        json={"project_id": "p1", "ip": "198.51.100.9", "reason": "confirmed"},
+        headers=USER_HEADERS,
+    )
+    assert response.status_code == 200
+    assert fake_session.committed is True
+    cleanup = str(fake_session.statements[3].compile())
+    assert cleanup.startswith("UPDATE bans SET")
+    assert "bans.revoked_at IS NULL" in cleanup
+    assert "bans.expires_at <=" in cleanup
+    assert "sync_state=:sync_state" in cleanup
+    insert = str(fake_session.statements[4].compile())
+    assert insert.startswith("INSERT INTO bans")
+
+
+def test_memory_search_escapes_like_wildcards(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    from app.memory import normalize_query
+
+    assert normalize_query("50%_off\\") == "%50\\%\\_off\\\\%"
+    fake_session.queue({"id": "k1", "project_id": "p1"})
+    response = client.post(
+        "/memory/search",
+        json={"project_id": "p1", "query": "50%_off"},
+        headers=SERVICE_HEADERS,
+    )
+    assert response.status_code == 200
+    sql = str(fake_session.statements[0].compile())
+    assert "ESCAPE" in sql
+    assert any("\\%" in str(value) for value in fake_session.statements[0].compile().params.values())
+
+
+def test_internal_bans_excludes_removed_and_paginates(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    fake_session.queue({"id": "p1"})
+    fake_session.queue(
+        {
+            "id": "b1",
+            "project_id": "p1",
+            "ip": "198.51.100.9",
+            "sync_state": "applied",
+        }
+    )
+    response = client.get(
+        "/internal/enforcement/bans?project_id=p1&limit=10&offset=5",
+        headers=SERVICE_HEADERS,
+    )
+    assert response.status_code == 200
+    sql = str(fake_session.statements[1].compile())
+    assert "bans.sync_state !=" in sql
+    assert "LIMIT" in sql
+    assert "OFFSET" in sql
+
+
+def test_user_bans_paginate_and_exclude_removed(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    fake_session.queue({"id": "p1", "owner_id": "test-user-123"})
+    fake_session.queue(
+        {
+            "id": "b1",
+            "project_id": "p1",
+            "ip": "198.51.100.9",
+            "sync_state": "applied",
+        }
+    )
+    response = client.get(
+        "/enforcement/bans?project_id=p1&limit=10&offset=20",
+        headers=USER_HEADERS,
+    )
+    assert response.status_code == 200
+    sql = str(fake_session.statements[1].compile())
+    assert "bans.project_id" in sql
+    assert "bans.sync_state !=" in sql
+    assert "LIMIT" in sql
+    assert "OFFSET" in sql
+
+
+def test_expire_stale_bans_updates_all_expired(
+    fake_session: FakeSession,
+) -> None:
+    from app.routes.enforcement import expire_stale_bans
+
+    fake_session.queue({"id": "b1"}, {"id": "b2"})
+    now = datetime(2026, 12, 30, 10, 0, tzinfo=timezone.utc)
+    assert expire_stale_bans(fake_session, now=now) == 2
+    assert fake_session.committed is True
+    sql = str(fake_session.statements[0].compile())
+    assert sql.startswith("UPDATE bans SET")
+    assert "bans.revoked_at IS NULL" in sql
+    assert "bans.expires_at <=" in sql
+    assert "sync_state=:sync_state" in sql
+
+
+def test_internal_webhook_events_cursor_paginates(
+    client: TestClient, fake_session: FakeSession
+) -> None:
+    fake_session.queue(
+        {
+            "id": "evt-1",
+            "kind": "poll",
+            "created_at": "2026-12-30T10:00:00Z",
+        }
+    )
+    response = client.get(
+        "/internal/webhook-events?processed=false&limit=50"
+        "&cursor_created_at=2026-12-30T09:00:00Z&cursor_id=evt-0",
+        headers=SERVICE_HEADERS,
+    )
+    assert response.status_code == 200
+    sql = str(fake_session.statements[0].compile())
+    assert "webhook_events.processed_at IS NULL" in sql
+    assert "webhook_events.created_at >" in sql
+    assert "webhook_events.id >" in sql
+    assert "LIMIT" in sql

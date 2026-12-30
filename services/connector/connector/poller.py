@@ -9,7 +9,7 @@ from app.reviewer import Reviewer
 
 from . import repo as workspace
 from .api import ApiClient
-from .merge import build_merge_payloads, snapshot_at
+from .merge import build_merge_bundle, snapshot_at
 from .quality import run_ruff
 from .review import review_workspace
 from .settings import Settings
@@ -17,6 +17,23 @@ from .settings import Settings
 
 def _parse(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def _iter_pulls(client: GitHubClient, state: str):
+    per_page = 100
+    for page in range(1, 101):
+        batch = client.list_pulls(
+            state=state,
+            sort="updated",
+            direction="desc",
+            per_page=per_page,
+            page=page,
+        )
+        if not batch:
+            break
+        yield from batch
+        if len(batch) < per_page:
+            break
 
 
 class Poller:
@@ -96,11 +113,11 @@ class Poller:
             project_id=project_id,
         )
         print(f"connector: polling {repo}", flush=True)
-        for pull in client.list_pulls(state="open", per_page=100):
+        for pull in _iter_pulls(client, "open"):
             self._review_pull(project_id, connection, client, path, token, pull)
 
         created = _parse(str(connection["created_at"])) if connection.get("created_at") else None
-        for pull in client.list_pulls(state="closed", per_page=100):
+        for pull in _iter_pulls(client, "closed"):
             self._record_merge(
                 project_id, connection, client, path, token, pull, created
             )
@@ -130,9 +147,10 @@ class Poller:
         gate = {
             "reviewed_functions": 0,
             "threshold": self.settings.threshold,
-            "failed": False,
+            "failed": True,
             "blocking": [],
             "quality": [],
+            "error": "reviewer not configured",
         }
         if self.reviewer is not None:
             try:
@@ -150,14 +168,14 @@ class Poller:
                 gate = {
                     "reviewed_functions": 0,
                     "threshold": self.settings.threshold,
-                    "failed": False,
+                    "failed": True,
                     "blocking": [],
                     "quality": [],
                     "error": str(exc),
                 }
         else:
             print(
-                f"connector: reviewer not configured; skipping review for {connection['repo']}#{number}",
+                f"connector: reviewer not configured; blocking review for {connection['repo']}#{number}",
                 flush=True,
             )
         try:
@@ -179,7 +197,9 @@ class Poller:
             body = render_review_comment(gate, quality)
             comment_url = client.upsert_comment(number, body)
             blocking = len(gate.get("blocking") or [])
-            if failed:
+            if gate.get("error"):
+                description = "CyberGuardian review failed to run"
+            elif failed:
                 description = f"CyberGuardian blocked: {blocking} blocking finding(s)"
             elif quality:
                 description = f"CyberGuardian: {len(quality)} quality issue(s)"
@@ -261,7 +281,7 @@ class Poller:
         review = self.api.get_review(project_id, connection["id"], int(pull["number"]))
         gate = (review or {}).get("findings")
         author = (detail.get("user") or {}).get("login")
-        snapshot, journal = build_merge_payloads(
+        snapshot, journal, _diff = build_merge_bundle(
             path,
             project_id=project_id,
             repo=connection["repo"],

@@ -62,22 +62,36 @@ class ApiClient:
         )
 
     def bans(self, project_id: str) -> list[dict[str, Any]]:
-        query = urllib.parse.urlencode({"project_id": project_id})
-        return (
-            self._request("GET", f"/internal/enforcement/bans?{query}") or []
-        )
+        rows: list[dict[str, Any]] = []
+        limit = 500
+        offset = 0
+        for _ in range(1000):
+            query = urllib.parse.urlencode(
+                {"project_id": project_id, "limit": limit, "offset": offset}
+            )
+            batch = (
+                self._request("GET", f"/internal/enforcement/bans?{query}") or []
+            )
+            if not batch:
+                break
+            rows.extend(batch)
+            if len(batch) < limit:
+                break
+            offset += len(batch)
+        return rows
 
     def sync_bans(
         self, project_id: str, updates: list[dict[str, Any]]
     ) -> dict[str, Any]:
-        return (
-            self._request(
+        updated = 0
+        for offset in range(0, len(updates), 1000):
+            result = self._request(
                 "POST",
                 "/internal/enforcement/bans/sync",
-                {"project_id": project_id, "updates": updates},
-            )
-            or {}
-        )
-
-    def purge(self) -> dict[str, Any]:
-        return self._request("POST", "/internal/telemetry/purge", {})
+                {
+                    "project_id": project_id,
+                    "updates": updates[offset : offset + 1000],
+                },
+            ) or {}
+            updated += int(result.get("updated", 0) or 0)
+        return {"updated": updated}

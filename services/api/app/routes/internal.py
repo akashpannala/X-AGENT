@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select, text
+from sqlalchemy import and_, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -12,7 +12,14 @@ from ..auth import require_service
 from ..config import Settings, get_settings
 from ..db import get_session
 from ..github_app import GitHubAppError, mint_installation_token
-from ..models import alerts, pull_request_reviews, repo_connections, snapshots, webhook_events
+from ..models import (
+    alerts,
+    pull_request_reviews,
+    repo_connections,
+    reports,
+    snapshots,
+    webhook_events,
+)
 
 router = APIRouter(prefix="/internal", tags=["internal"])
 
@@ -193,9 +200,30 @@ def internal_disable_connection(
 def internal_alerts(
     session: Annotated[Session, Depends(get_session)],
     _service: Annotated[str, Depends(require_service)],
+    project_id: str | None = None,
+    unreported: bool = False,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
 ) -> list[dict[str, Any]]:
+    statement = select(alerts)
+    if unreported:
+        statement = statement.select_from(
+            alerts.outerjoin(
+                reports,
+                and_(
+                    reports.c.project_id == alerts.c.project_id,
+                    reports.c.alert_id == alerts.c.id,
+                ),
+            )
+        ).where(reports.c.id.is_(None))
+    if project_id:
+        statement = statement.where(alerts.c.project_id == project_id)
     rows = (
-        session.execute(select(alerts).order_by(alerts.c.ts.desc()).limit(100))
+        session.execute(
+            statement.order_by(alerts.c.ts.desc(), alerts.c.id.desc())
+            .limit(limit)
+            .offset(offset)
+        )
         .mappings()
         .all()
     )
@@ -233,18 +261,48 @@ class WebhookEventProcessedIn(BaseModel):
     processed: bool = True
 
 
+def _utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
 @router.get("/webhook-events")
 def internal_webhook_events(
     session: Annotated[Session, Depends(get_session)],
     _service: Annotated[str, Depends(require_service)],
     processed: bool = Query(default=False),
+    cursor_created_at: datetime | None = None,
+    cursor_id: str | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
 ) -> list[dict[str, Any]]:
-    statement = select(webhook_events).order_by(webhook_events.c.created_at)
+    statement = select(webhook_events)
     if not processed:
         statement = statement.where(webhook_events.c.processed_at.is_(None))
-    statement = statement.limit(100)
+    if cursor_created_at is not None and cursor_id:
+        cursor = _utc(cursor_created_at)
+        statement = statement.where(
+            or_(
+                webhook_events.c.created_at > cursor,
+                and_(
+                    webhook_events.c.created_at == cursor,
+                    webhook_events.c.id > cursor_id,
+                ),
+            )
+        )
+    elif cursor_created_at is not None:
+        statement = statement.where(
+            webhook_events.c.created_at > _utc(cursor_created_at)
+        )
     rows = (
-        session.execute(statement).mappings().all()
+        session.execute(
+            statement.order_by(
+                webhook_events.c.created_at.asc(),
+                webhook_events.c.id.asc(),
+            ).limit(limit)
+        )
+        .mappings()
+        .all()
     )
     return [dict(row) for row in rows]
 

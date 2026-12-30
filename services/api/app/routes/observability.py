@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import delete, select
+from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -211,6 +211,8 @@ def internal_runtime_logs(
     session: Annotated[Session, Depends(get_session)],
     _service: Annotated[str, Depends(require_service)],
     since: datetime | None = None,
+    cursor_ts: datetime | None = None,
+    cursor_id: str | None = None,
     limit: int = Query(default=500, ge=1, le=500),
 ) -> list[dict[str, Any]]:
     statement = select(runtime_logs).where(
@@ -218,22 +220,27 @@ def internal_runtime_logs(
     )
     if since is not None:
         statement = statement.where(runtime_logs.c.ts >= _utc(since))
+    if cursor_ts is not None and cursor_id:
+        cursor = _utc(cursor_ts)
+        statement = statement.where(
+            or_(
+                runtime_logs.c.ts > cursor,
+                and_(
+                    runtime_logs.c.ts == cursor,
+                    runtime_logs.c.id > cursor_id,
+                ),
+            )
+        )
+    elif cursor_ts is not None:
+        statement = statement.where(runtime_logs.c.ts > _utc(cursor_ts))
     rows = (
         session.execute(
-            statement.order_by(runtime_logs.c.ts.desc()).limit(limit)
+            statement.order_by(runtime_logs.c.ts.asc(), runtime_logs.c.id.asc()).limit(limit)
         )
         .mappings()
         .all()
     )
     return [dict(row) for row in rows]
-
-
-@internal_router.post("/purge")
-def purge_expired_runtime_logs(
-    session: Annotated[Session, Depends(get_session)],
-    _service: Annotated[str, Depends(require_service)],
-) -> dict[str, int]:
-    return purge_expired_logs(session)
 
 
 def purge_expired_logs(session: Session) -> dict[str, int]:

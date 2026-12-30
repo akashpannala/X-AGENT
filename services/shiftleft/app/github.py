@@ -59,6 +59,8 @@ def render_review_comment(
         + ("FAIL — blocking findings" if blocking_due_to_quality else "PASS")
         + "**",
     ]
+    if gate.get("error"):
+        lines += ["", f"Review error: `{gate.get('error')}`"]
     if blocking:
         lines += ["", "### Blocking findings", ""]
         for item in blocking:
@@ -190,11 +192,12 @@ class GitHubClient:
         sort: str = "updated",
         direction: str = "desc",
         per_page: int = 100,
+        page: int = 1,
     ) -> list[dict[str, Any]]:
         return self._request(
             "GET",
             f"/repos/{self.repo}/pulls?state={state}&sort={sort}"
-            f"&direction={direction}&per_page={per_page}",
+            f"&direction={direction}&per_page={per_page}&page={page}",
         )
 
     def get_pull(self, pr_number: int) -> dict[str, Any]:

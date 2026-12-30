@@ -36,6 +36,7 @@ services:
     volumes:
       - connector_repos:/var/lib/cyberguardian/repos
       - ./github-app.pem:/run/secrets/github-app.pem:ro
+      - ./models:/models:ro
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1/api/health >/dev/null || exit 1"]

@@ -166,7 +166,9 @@ def create_report(
             complete=body.complete,
             created_at=datetime.now(timezone.utc),
         )
-        .on_conflict_do_nothing(index_elements=[reports.c.id])
+        .on_conflict_do_nothing(
+            index_elements=[reports.c.project_id, reports.c.alert_id]
+        )
     )
     session.execute(statement)
     session.commit()

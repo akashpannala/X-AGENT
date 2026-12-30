@@ -22,6 +22,7 @@ from .routes import (
     reviews,
     snapshots,
 )
+from .routes.enforcement import expire_stale_bans
 from .routes.observability import purge_expired_logs
 
 
@@ -35,6 +36,7 @@ def _purge_loop() -> None:
         try:
             with next(get_session()) as session:
                 purge_expired_logs(session)
+                expire_stale_bans(session)
         except Exception:
             pass  # never let the purge thread crash
 

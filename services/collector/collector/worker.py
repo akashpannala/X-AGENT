@@ -74,8 +74,10 @@ class Collector:
                     for record in records
                     if (normalized := normalize_vercel_record(record)) is not None
                 ]
-                if events:
-                    self.api.post_events(project_id, events)
+                for offset in range(0, len(events), self.settings.max_events_per_post):
+                    self.api.post_events(
+                        project_id, events[offset : offset + self.settings.max_events_per_post]
+                    )
                 self.api.set_status(project_id, None)
             except Exception as exc:  # noqa: BLE001 - isolate failures per project
                 message = str(exc)[:1000] or exc.__class__.__name__
@@ -100,8 +102,4 @@ class Collector:
                     )
             except Exception as exc:  # noqa: BLE001 - isolate per-project failures
                 errors.append(f"{project_id}: ban sync failed: {exc}")
-        try:
-            self.api.purge()
-        except Exception as exc:  # noqa: BLE001 - retry on the next tick
-            errors.append(f"purge failed: {exc}")
         return errors

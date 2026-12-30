@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-import base64
-import hashlib
 import json
 from datetime import datetime, timezone
+
+import pytest
 
 from cryptography.fernet import Fernet
 
@@ -13,9 +13,11 @@ from collector.vercel import VercelClient, _extract_events
 from collector.worker import Collector
 
 
-def encrypt(value: str, secret: str) -> str:
-    key = base64.urlsafe_b64encode(hashlib.sha256(secret.encode()).digest())
-    return Fernet(key).encrypt(value.encode()).decode()
+FERNET_KEY = "VECNVSyNkz2Rj87P--qOoNHZwZUTNdBW_bFmWxJp8cw="
+
+
+def encrypt(value: str, secret: str = FERNET_KEY) -> str:
+    return Fernet(secret.encode()).encrypt(value.encode()).decode()
 
 
 def runtime_record(message: dict | str, **overrides: object) -> dict:
@@ -104,7 +106,6 @@ class FakeApi:
         self.project_list = projects or []
         self.events: list[tuple[str, list[dict]]] = []
         self.statuses: list[tuple[str, str | None]] = []
-        self.purged = 0
 
     def projects(self):
         return self.project_list
@@ -121,10 +122,6 @@ class FakeApi:
 
     def sync_bans(self, project_id, updates):
         return {"updated": len(updates)}
-
-    def purge(self):
-        self.purged += 1
-        return {"deleted": 0}
 
 
 class FakeVercel:
@@ -161,7 +158,7 @@ def configured_project(secret: str) -> dict:
 
 
 def test_collector_streams_and_ingests_structured_logs() -> None:
-    secret = "shared-secret"
+    secret = FERNET_KEY
     settings = Settings(
         secret_encryption_key=secret,
         vercel_mode="stream",
@@ -186,11 +183,30 @@ def test_collector_streams_and_ingests_structured_logs() -> None:
     assert api.events[0][0] == "project-1"
     assert api.events[0][1][0]["path"] == "/login"
     assert api.statuses == [("project-1", None)]
-    assert api.purged == 1
+
+
+def test_collector_batches_events_under_api_limit() -> None:
+    secret = FERNET_KEY
+    settings = Settings(
+        secret_encryption_key=secret,
+        vercel_mode="stream",
+        max_lines=10,
+        max_events_per_post=2,
+    )
+    records = [
+        runtime_record(structured(), rowId=f"row-{index}") for index in range(5)
+    ]
+    api = FakeApi([configured_project(secret)])
+    fake_vercel = FakeVercel(records=records)
+    errors = Collector(
+        settings, api, vercel_factory=lambda *args, **kwargs: fake_vercel
+    ).run_once()
+    assert errors == []
+    assert [len(events) for _project, events in api.events] == [2, 2, 1]
 
 
 def test_collector_history_mode_and_error_isolation() -> None:
-    secret = "shared-secret"
+    secret = FERNET_KEY
     settings = Settings(
         secret_encryption_key=secret,
         vercel_mode="history",
@@ -218,17 +234,15 @@ def test_collector_history_mode_and_error_isolation() -> None:
     statuses = dict(api.statuses)
     assert statuses["project-1"] is None
     assert "Vercel 403" in statuses["project-bad"]
-    assert api.purged == 1
 
 
 def test_collector_skips_unconfigured_projects() -> None:
-    settings = Settings(secret_encryption_key="secret")
+    settings = Settings(secret_encryption_key=FERNET_KEY)
     api = FakeApi([{"id": "project-1", "vercel_project_id": None, "vercel_token_ciphertext": None}])
     errors = Collector(settings, api, vercel_factory=FakeVercel).run_once()
     assert errors == []
     assert api.events == []
     assert api.statuses == []
-    assert api.purged == 1
 
 
 class FirewallApi(FakeApi):
@@ -305,11 +319,11 @@ def test_firewall_sync_adds_owned_rule_and_preserves_unrelated() -> None:
     from collector.firewall import MARKER_PREFIX, sync_project_bans
 
     now = datetime(2026, 12, 9, 10, 30, tzinfo=timezone.utc)
-    project = firewall_project("secret")
+    project = firewall_project(FERNET_KEY)
     api = FirewallApi([ban_row()])
     vercel = FirewallVercel()
     errors = sync_project_bans(
-        Settings(secret_encryption_key="secret", max_ip_blocks=10),
+        Settings(secret_encryption_key=FERNET_KEY, max_ip_blocks=10),
         api,
         vercel,
         project,
@@ -341,7 +355,7 @@ def test_firewall_sync_removes_expired_owned_rule() -> None:
     from collector.firewall import MARKER_PREFIX, sync_project_bans
 
     now = datetime(2026, 12, 9, 11, 0, tzinfo=timezone.utc)
-    project = firewall_project("secret")
+    project = firewall_project(FERNET_KEY)
     api = FirewallApi(
         [
             ban_row(
@@ -373,7 +387,7 @@ def test_firewall_sync_removes_expired_owned_rule() -> None:
         }
     )
     errors = sync_project_bans(
-        Settings(secret_encryption_key="secret"),
+        Settings(secret_encryption_key=FERNET_KEY),
         api,
         vercel,
         project,
@@ -391,11 +405,11 @@ def test_firewall_sync_never_claims_on_limit_or_api_failure() -> None:
     from collector.firewall import sync_project_bans
 
     now = datetime(2026, 12, 9, 10, 30, tzinfo=timezone.utc)
-    project = firewall_project("secret")
+    project = firewall_project(FERNET_KEY)
     api = FirewallApi([ban_row()])
     vercel = FirewallVercel()
     errors = sync_project_bans(
-        Settings(secret_encryption_key="secret", max_ip_blocks=1),
+        Settings(secret_encryption_key=FERNET_KEY, max_ip_blocks=1),
         api,
         vercel,
         project,
@@ -410,7 +424,7 @@ def test_firewall_sync_never_claims_on_limit_or_api_failure() -> None:
     api_fail = FirewallApi([ban_row()])
     failing = FirewallVercel(put_error=RuntimeError("Vercel 400"))
     errors = sync_project_bans(
-        Settings(secret_encryption_key="secret"),
+        Settings(secret_encryption_key=FERNET_KEY),
         api_fail,
         failing,
         project,
@@ -432,7 +446,7 @@ class BanWorkerVercel(FirewallVercel):
 def test_collector_worker_runs_firewall_sync() -> None:
     from collector.worker import Collector
 
-    secret = "shared-secret"
+    secret = FERNET_KEY
     now = datetime(2026, 12, 9, 10, 30, tzinfo=timezone.utc)
     project = firewall_project(secret)
     api = FirewallApi([ban_row()])
@@ -454,3 +468,41 @@ def test_collector_worker_runs_firewall_sync() -> None:
     assert errors == []
     assert len(vercel.put_calls) == 1
     assert api.syncs[0][1][0]["sync_state"] == "applied"
+
+
+def test_api_client_paginates_bans_and_chunks_sync() -> None:
+    from collector.api import ApiClient
+
+    calls: list[tuple[str, str, object]] = []
+
+    def fake_request(self, method, path, payload=None):
+        calls.append((method, path, payload))
+        if method == "GET":
+            if "offset=0" in path:
+                return [{"id": f"b-{index}"} for index in range(500)]
+            return [{"id": "b-500"}]
+        return {"updated": len(payload["updates"])}
+
+    import collector.api as api_module
+
+    original = api_module.ApiClient._request
+    api_module.ApiClient._request = fake_request
+    try:
+        client = ApiClient("http://api:8000", "token")
+        bans = client.bans("project-1")
+        assert len(bans) == 501
+        assert "offset=500" in calls[1][1]
+        result = client.sync_bans(
+            "project-1",
+            [{"ban_id": f"b-{index}", "sync_state": "applied"} for index in range(1001)],
+        )
+        assert result == {"updated": 1001}
+        sync_calls = [call for call in calls if call[0] == "POST"]
+        assert [len(call[2]["updates"]) for call in sync_calls] == [1000, 1]
+    finally:
+        api_module.ApiClient._request = original
+
+
+def test_collector_rejects_max_events_above_api_limit() -> None:
+    with pytest.raises(ValueError):
+        Settings(max_events_per_post=1001)
