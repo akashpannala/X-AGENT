@@ -1,10 +1,4 @@
-from app.github import (
-    COMMENT_MARKER,
-    GitHubClient,
-    extract_findings,
-    merge_outcome,
-    render_review_comment,
-)
+from app.github import COMMENT_MARKER, GitHubClient, render_review_comment
 
 
 def gate(failed: bool) -> dict:
@@ -28,29 +22,17 @@ def gate(failed: bool) -> dict:
     }
 
 
-def test_comment_round_trips_findings() -> None:
-    original = gate(True)
-    body = render_review_comment(original)
+def test_comment_renders_blocking_findings() -> None:
+    body = render_review_comment(gate(True))
     assert COMMENT_MARKER in body
     assert "FAIL" in body
-    assert extract_findings(body) == original
+    assert "app.py:10" in body
 
 
 def test_comment_renders_pass() -> None:
     body = render_review_comment(gate(False))
+    assert COMMENT_MARKER in body
     assert "PASS" in body
-    assert extract_findings(body) == gate(False)
-
-
-def test_extract_findings_ignores_plain_text() -> None:
-    assert extract_findings("no marker here") is None
-    assert extract_findings(None) is None
-
-
-def test_merge_outcome_marks_failed_gate_as_override() -> None:
-    assert merge_outcome(gate(True)) == ("failure", True)
-    assert merge_outcome(gate(False)) == ("success", False)
-    assert merge_outcome(None) == ("unknown", False)
 
 
 def test_upsert_comment_updates_existing() -> None:
@@ -99,17 +81,3 @@ def test_set_status_posts_context() -> None:
     assert captured["path"] == "/repos/o/r/statuses/abc"
     assert captured["payload"]["state"] == "failure"
     assert captured["payload"]["context"] == "cyberguardian/gate"
-
-
-def test_find_pull_for_commit_prefers_merged() -> None:
-    client = GitHubClient(token="t", repo="o/r")
-
-    def fake_request(method: str, path: str, payload: dict | None = None):
-        return [
-            {"number": 1, "merged_at": None},
-            {"number": 2, "merged_at": "2026-01-01T00:00:00Z"},
-        ]
-
-    client._request = fake_request  # type: ignore[method-assign]
-    pull = client.find_pull_for_commit("abc")
-    assert pull is not None and pull["number"] == 2

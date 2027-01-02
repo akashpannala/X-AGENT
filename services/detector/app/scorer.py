@@ -2,9 +2,8 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
-import urllib.error
-import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +35,19 @@ class ArtifactScorer:
             index for index, label in enumerate(self.classes) if label != "benign"
         ]
         self.threshold = float(metadata["threshold"])
+        configured = os.environ.get("AUTO_BAN_THRESHOLD", "").strip()
+        if configured:
+            try:
+                configured_threshold = float(configured)
+            except ValueError as exc:
+                raise ValueError("AUTO_BAN_THRESHOLD must be numeric") from exc
+            if not math.isfinite(configured_threshold) or abs(
+                configured_threshold - self.threshold
+            ) > 1e-12:
+                raise ValueError(
+                    f"AUTO_BAN_THRESHOLD {configured_threshold} does not match "
+                    f"detector metadata threshold {self.threshold}"
+                )
         self.model = lgb.Booster(model_file=str(base / "lightgbm.txt"))
         self.isolation = None
         isolation_path = base / "isolation_forest.joblib"
@@ -83,63 +95,11 @@ class ArtifactScorer:
         }
 
 
-class RemoteScorer:
-    mode = "remote"
-
-    def __init__(self, base_url: str, token: str = "", timeout: float = 30.0) -> None:
-        if not base_url.strip():
-            raise ValueError("DETECTOR_REMOTE_URL is required in remote mode")
-        self.base_url = base_url.rstrip("/")
-        self.token = token
-        self.timeout = timeout
-
-    def score(self, row: dict[str, Any]) -> dict[str, Any]:
-        payload = {
-            "src_ip": str(row.get("src_ip") or ""),
-            "app_version": str(row.get("app_version") or ""),
-            "features": row,
-            "window": {},
-        }
-        request = urllib.request.Request(
-            f"{self.base_url}/v1/score",
-            data=json.dumps(payload).encode("utf-8"),
-            headers={
-                "Content-Type": "application/json",
-                "X-Service-Token": self.token,
-            },
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                result = json.loads(response.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")
-            raise RuntimeError(
-                f"detector API request failed ({exc.code}): {detail}"
-            ) from exc
-        except urllib.error.URLError as exc:
-            raise RuntimeError(f"detector API request failed: {exc.reason}") from exc
-        except json.JSONDecodeError as exc:
-            raise RuntimeError("detector API returned non-JSON") from exc
-        if not isinstance(result, dict):
-            raise RuntimeError("detector API returned a malformed response")
-        return result
-
-
 def load_scorer(model_dir: str | None = None) -> Any:
-    mode = os.environ.get("DETECTOR_MODE", "remote").strip().lower()
-    if mode == "remote":
-        url = os.environ.get("DETECTOR_REMOTE_URL", "").strip()
-        token = os.environ.get("DETECTOR_REMOTE_TOKEN") or os.environ.get(
-            "SERVICE_TOKEN", ""
-        )
-        timeout = float(os.environ.get("DETECTOR_REMOTE_TIMEOUT", "30"))
-        return RemoteScorer(url, token=token, timeout=timeout)
     directory = model_dir or os.environ.get("DETECTOR_MODEL_DIR", "/models/runtime")
     if directory and (Path(directory) / "metadata.json").exists():
         return ArtifactScorer(directory)
     logger.warning("No detector model directory found at %s", directory)
     raise RuntimeError(
-        "DETECTOR_MODE must be 'remote' with DETECTOR_REMOTE_URL set, "
-        "or 'artifact' with a valid model directory"
+        "DETECTOR_MODEL_DIR must point to an artifact directory containing metadata.json"
     )

@@ -2,10 +2,9 @@ from __future__ import annotations
 
 import argparse
 import logging
-import sys
 import time
 
-from app.reviewer import QwenSoftPromptReviewer, Reviewer
+from app.reviewer import ModelAPIReviewer, Reviewer
 
 from .api import ApiClient
 from .poller import Poller
@@ -15,16 +14,12 @@ logger = logging.getLogger("cyberguardian.connector")
 
 
 def build_reviewer(settings: Settings) -> Reviewer:
-    if settings.reviewer != "qwen":
-        logger.warning(
-            "Unsupported reviewer backend '%s'; only 'qwen' is supported", settings.reviewer
-        )
-        raise ValueError(f"Unknown reviewer backend: {settings.reviewer}")
-    return QwenSoftPromptReviewer(
-        base_dir=settings.model_base_dir,
-        adapter_dir=settings.model_adapter_dir,
-        max_length=settings.model_max_length,
+    return ModelAPIReviewer(
+        base_url=settings.model_api_url,
+        service_token=settings.service_token,
+        timeout=settings.model_api_timeout,
     )
+
 
 
 def main(argv: list[str] | None = None) -> int:

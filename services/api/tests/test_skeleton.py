@@ -9,7 +9,11 @@ from fastapi.testclient import TestClient
 from app.auth import decode_supabase_token, require_user
 from app.config import Settings
 from app.routes.enforcement import should_auto_ban
-from test_api import SERVICE_HEADERS, USER_HEADERS, FakeSession, client, fake_session
+from test_api import (
+    SERVICE_HEADERS,
+    USER_HEADERS,
+    FakeSession,
+)
 
 
 def admin_headers(test_client: TestClient) -> dict[str, str]:

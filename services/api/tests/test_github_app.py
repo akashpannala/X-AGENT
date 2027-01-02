@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from app.config import get_settings
 from app.github_app import GitHubAppError, issue_github_state
-from test_api import FakeSession, client, fake_session  # noqa: F401
+from test_api import FakeSession
 from test_projects import connection_row, project_row
 
 

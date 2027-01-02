@@ -9,7 +9,6 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
-from pathlib import Path
 from typing import Any
 
 from .scorer import load_scorer
@@ -182,30 +181,6 @@ def _runtime_logs_from_api(
     return logs
 
 
-def run_once(
-    feature_file: str | Path,
-    api_url: str,
-    service_token: str | None = None,
-    project_id: str | None = None,
-) -> list[dict[str, Any]]:
-    scorer = load_scorer()
-    token = service_token or os.environ.get("SERVICE_TOKEN", "")
-    path = Path(feature_file)
-    if not path.exists():
-        return []
-    results: list[dict[str, Any]] = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        row = json.loads(line)
-        if project_id and not row.get("project_id"):
-            row["project_id"] = project_id
-        result = process_window(row, scorer, api_url, token)
-        if result is not None:
-            results.append(result)
-    return results
-
-
 def run_once_from_api(
     api_url: str,
     service_token: str | None = None,
@@ -227,18 +202,12 @@ def main(argv: list[str] | None = None) -> int:
     import sys
 
     args = list(sys.argv[1:] if argv is None else argv)
-    source = os.environ.get("DETECTOR_SOURCE", "api").strip().lower()
-    feature_file = os.environ.get("DETECTOR_FEATURE_FILE", "/data/windows.jsonl")
-    project_id = os.environ.get("DETECTOR_PROJECT_ID") or None
     api_url = os.environ.get("DETECTOR_API_URL", "http://api:8000")
     interval = int(os.environ.get("DETECTOR_POLL_SECONDS", "30"))
     lookback = int(os.environ.get("DETECTOR_LOOKBACK_SECONDS", "300"))
     while True:
         try:
-            if source == "file":
-                run_once(feature_file, api_url, project_id=project_id)
-            else:
-                run_once_from_api(api_url, lookback_seconds=lookback)
+            run_once_from_api(api_url, lookback_seconds=lookback)
         except Exception as exc:  # noqa: BLE001 - keep the worker alive
             print(f"detector: {exc}", file=sys.stderr, flush=True)
             if "--once" in args:

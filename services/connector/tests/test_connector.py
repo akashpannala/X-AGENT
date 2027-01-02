@@ -4,7 +4,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from app.gate import Finding
+from app.reviewer import ModelAPIReviewer
 
+from connector.main import build_reviewer
 from connector.merge import build_merge_bundle
 from connector.poller import Poller
 from connector.quality import run_ruff
@@ -136,6 +138,29 @@ def test_workspace_path_slug() -> None:
     assert workspace_path("/tmp/work", "owner/name", "proj-1") == Path(
         "/tmp/work/proj-1/owner__name"
     )
+
+
+def test_build_reviewer_uses_model_api() -> None:
+    settings = Settings(
+        service_token="service-token",
+        model_api_url="http://model-api:8100",
+        model_api_timeout=12,
+    )
+    reviewer = build_reviewer(settings)
+    assert isinstance(reviewer, ModelAPIReviewer)
+    assert reviewer.base_url == "http://model-api:8100"
+    assert reviewer.service_token == "service-token"
+    assert reviewer.timeout == 12
+
+
+def test_build_reviewer_requires_service_token() -> None:
+    settings = Settings(service_token="")
+    try:
+        build_reviewer(settings)
+    except ValueError as exc:
+        assert "token" in str(exc)
+    else:
+        raise AssertionError("expected ValueError")
 
 
 def test_run_ruff_reports_unused_import(tmp_path: Path) -> None:

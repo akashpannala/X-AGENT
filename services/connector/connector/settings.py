@@ -12,11 +12,8 @@ class Settings(BaseSettings):
     service_token: str = ""
     github_app_webhook_secret: str = ""
 
-    reviewer: str = "qwen"
     model_api_url: str = "http://model-api:8100"
-    model_base_dir: str = "/models/base/qwen2.5-coder-1.5b-instruct"
-    model_adapter_dir: str = "/models/cyberguardian-s2-export"
-    model_max_length: int = 1024
+    model_api_timeout: float = 90.0
     threshold: float = 0.6382153459988354
     status_context: str = "cyberguardian/gate"
 

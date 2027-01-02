@@ -18,7 +18,7 @@ dist/
 deploy/.env
 data/
 
-# Local model artifacts (stored outside the repository under ~/References/models)
+# Local-only model artifacts (tracked detector artifact lives in model/runtime)
 models/
 
 # Editors and OS

@@ -3,7 +3,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from app.features import FEATURE_NAMES, feature_vector, is_attack_label
+from app.scorer import ArtifactScorer, load_scorer
 from app.train import calibrate_threshold, train
 
 
@@ -89,6 +92,46 @@ def test_train_writes_frozen_artifacts_and_records_splits(tmp_path: Path) -> Non
     assert artifact["test_metrics"]["precision"] >= 0.9
     assert set(artifact["split"]["train_runs"]).isdisjoint(artifact["split"]["test_runs"])
     assert set(artifact["split"]["validation_runs"]).isdisjoint(artifact["split"]["test_runs"])
+
+
+def test_artifact_scorer_loads_local_artifact_and_checks_threshold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rows = []
+    for run_index in range(10):
+        run = f"run-{run_index}"
+        attack = run_index % 2 == 1
+        for index in range(8):
+            rows.append(_row(run, attack, index))
+    dataset = tmp_path / "windows.jsonl"
+    dataset.write_text(
+        "\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8"
+    )
+    output = tmp_path / "runtime"
+    artifact = train(dataset, output, min_precision=0.9)
+
+    monkeypatch.setenv("DETECTOR_MODEL_DIR", str(output))
+    monkeypatch.setenv("AUTO_BAN_THRESHOLD", str(artifact["threshold"]))
+    scorer = load_scorer()
+    assert isinstance(scorer, ArtifactScorer)
+    result = scorer.score(_row("run-0", False, 0))
+    assert result["mode"] == "artifact"
+    assert 0.0 <= result["score"] <= 1.0
+
+    monkeypatch.setenv(
+        "AUTO_BAN_THRESHOLD", str(float(artifact["threshold"]) + 0.1)
+    )
+    with pytest.raises(ValueError, match="does not match"):
+        load_scorer()
+
+
+def test_load_scorer_fails_without_artifact(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DETECTOR_MODEL_DIR", str(tmp_path / "missing"))
+    monkeypatch.delenv("AUTO_BAN_THRESHOLD", raising=False)
+    with pytest.raises(RuntimeError, match="DETECTOR_MODEL_DIR"):
+        load_scorer()
 
 
 def test_payload_and_global_window_features_are_extracted() -> None:

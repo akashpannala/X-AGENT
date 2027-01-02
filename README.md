@@ -2,9 +2,9 @@
 
 CyberGuardian is a self-hosted hybrid cybersecurity platform that connects **shift-left code auditing** with **runtime attack detection and AI-assisted, report-only incident investigation**. A shared context-memory layer carries application knowledge from development into runtime investigations.
 
-> **Project status:** CyberGuardian is under active development. Release **v1.0.0** ships the **shift-left stack** (sprints S0–S3) through a dashboard-driven GitHub App connector: install the GitHub App on a repository, review with the Qwen2.5-Coder soft-prompt gate, post one comment, set the `cyberguardian/gate` status, and on merge write a snapshot plus journal entry through the API.
+> **Project status:** CyberGuardian is under active development. Release **v1.0.0** ships the **shift-left stack** (sprints S0–S3) through a dashboard-driven GitHub App connector: install the GitHub App on a repository, review code, post one comment, set the `cyberguardian/gate` status, and on merge write a snapshot plus journal entry through the API.
 >
-> The current `dev` branch adds **multi-tenant project plumbing and an S4–S6b working skeleton, not sprint-complete results**: manually provisioned Supabase accounts with owner-scoped projects; project-scoped shift-left, runtime logs, alerts, reports, memory, allowlist, and bans; a Vercel runtime log collector with Firewall ban sync; detector activation; dashboard project/workspace views; and a report-only model gateway. **All model modes require explicit backend configuration:** AI Studio for the model API, remote detector for detection, Qwen soft-prompt for connector review. No stub fallbacks exist; no findings, reports, or bans are produced without real model backends. Real sprint exit checks, real model/API keys, live Vercel verification, and real datasets are still required before claiming S4–S6b complete.
+> The current `dev` branch adds **multi-tenant project plumbing and an S4–S6b working skeleton, not sprint-complete results**: manually provisioned Supabase accounts with owner-scoped projects; project-scoped shift-left, runtime logs, alerts, reports, memory, allowlist, and bans; a Vercel runtime log collector with Firewall ban sync; in-container detector activation; dashboard project/workspace views; and a provider-neutral model gateway. **All model modes require explicit backend configuration:** any OpenAI-compatible model endpoint for left-shift code review and right-shift report generation, and the committed in-container LightGBM/Isolation Forest artifact for numeric detection. No stub fallbacks exist; no findings, reports, or bans are produced without real model backends. Real sprint exit checks, real model/API keys, live Vercel verification, and real datasets are still required before claiming S4–S6b complete.
 
 ## Architecture
 
@@ -14,9 +14,9 @@ The diagram below is the project architecture supplied by the project owner. It 
 
 ### Architecture at a glance
 
-1. **Shift-left — GitHub:** A private GitHub repository is connected from a project page through a GitHub App installation and App webhook, and a connector worker reviews pull requests. The code-review stage uses Qwen2.5-Coder with a soft prompt and a frozen threshold gate. Review results are returned to the pull request. A merged change produces an application snapshot and journal entry scoped to the project.
+1. **Shift-left — GitHub:** A private GitHub repository is connected from a project page through a GitHub App installation and App webhook, and a connector worker reviews pull requests. The code-review stage calls the configured model endpoint through the model gateway and applies a frozen threshold gate. Review results are returned to the pull request. A merged change produces an application snapshot and journal entry scoped to the project.
 2. **Platform — FastAPI and context database:** FastAPI is the central API and the only component that writes to PostgreSQL + pgvector. Each project belongs to the authenticated user who created it; project data and actions are scoped to that owner. The React + Vite dashboard uses the API to manage projects and display reviews, snapshots, journal entries, runtime logs, alerts, reports, evidence, suggested fixes, and permitted human controls.
-3. **Runtime — collection, detection, and SOC:** A Vercel runtime collector normalises structured application JSON logs, which pass through project-scoped window-feature processing into the remote ML detector API. Alerts can trigger the LangGraph investigation/reporting workflow. Enforcement remains separate from the LLM agents.
+3. **Runtime — collection, detection, and SOC:** A Vercel runtime collector normalises structured application JSON logs, which pass through project-scoped window-feature processing into the in-container ML detector artifact. Alerts can trigger the LangGraph investigation/reporting workflow through the configured model endpoint. Enforcement remains separate from the LLM agents.
 4. **Shared context memory:** Snapshots, journal entries, incidents, reports, and security knowledge help runtime investigation use application-specific development context.
 
 ## Critical safety boundary
@@ -43,21 +43,22 @@ CyberGuardian/
 │   ├── agents/            LangGraph report-only agent worker
 │   ├── connector/         GitHub App webhook connector and targeted poll worker
 │   ├── collector/         Vercel runtime log collector and Firewall ban sync
-│   ├── shiftleft/         AST extraction, reviewer gate, snapshot writer
-│   ├── model_api/         report-only AI Studio model gateway
+│   ├── shiftleft/         AST extraction, model-gateway reviewer client, gate, merge bundle
+│   ├── model_api/         provider-neutral model gateway for review and reports
 │   └── detector/          feature/training code, LightGBM + Isolation Forest
+├── model/runtime/         detector artifact used inside the container
 ├── deploy/                Docker Compose and environment template
 └── assets/                repository images
 ```
 
-Local datasets and model artifacts live outside the repository under `~/References/data` and `~/References/models`; they are owner-held and not part of the build, test, or implementation workflow.
+The detector runtime artifact is kept in `model/runtime/` in the repository (`metadata.json`, `lightgbm.txt`, `isolation_forest.joblib`) so the detector runs inside the container. Training datasets remain owner-held outside the repository under `~/References/data`.
 
 ## Technology overview
 
-- **Code review:** Qwen2.5-Coder 1.5B, soft-prompt tuning, a LoRA SFT baseline, and a Semgrep baseline.
+- **Code review:** any OpenAI-compatible model endpoint through the model gateway.
 - **Platform:** FastAPI, PostgreSQL + pgvector, SQLAlchemy 2, Alembic, and React + Vite.
-- **Runtime detection:** Python window-feature pipeline, remote detector API with LightGBM and Isolation Forest; GRU is optional/stretch work.
-- **Agent workflow:** LangGraph with Triage, Investigator, Suggest, and Reporter stages, using a local small-LLM backend behind a swappable interface.
+- **Runtime detection:** Python window-feature pipeline with a LightGBM + Isolation Forest artifact loaded inside the app container; GRU is optional/stretch work.
+- **Agent workflow:** LangGraph with Triage, Investigator, Suggest, and Reporter stages behind the swappable model gateway interface.
 - **Operations:** Single-container Docker Compose deployment on AWS EC2, Supabase PostgreSQL/Auth, and a Vercel runtime log collector.
 
 ### Dashboard conventions
@@ -72,9 +73,8 @@ Local datasets and model artifacts live outside the repository under `~/Referenc
 ### Open decisions
 
 - Final dashboard visual theme (palette, typography, radius, spacing, icons, responsive targets).
-- Local LLM inference runtime and exact model identifiers for the agent workflow.
 
-Confirm these with the owner before selecting them.
+Confirm this with the owner before selecting it.
 
 ## Getting started
 
@@ -82,7 +82,7 @@ To run the stack with Supabase:
 
 1. Copy `deploy/.env.example` to `deploy/.env`; fill `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `SUPABASE_JWT_SECRET` (if using a legacy HS256 project), `AUTH_MODE=supabase`, and random service/session/encryption secrets. Keep `SECRET_ENCRYPTION_KEY` stable after storing Vercel tokens. Never commit `deploy/.env`.
 2. Create dashboard users manually in Supabase Auth with signup disabled. There is no admin role: any authenticated user can create projects and can access only projects they own.
-3. Configure the remote detector URL/token and run `docker compose --env-file deploy/.env -f deploy/docker-compose.yml up -d --build`. The API runs `alembic upgrade head` against `DATABASE_URL` on start.
+3. Configure the model gateway with `MODEL_API_RIGHT_SHIFT_ENDPOINT`, `MODEL_API_RIGHT_SHIFT_API_KEY` (optional for local endpoints), and `MODEL_API_RIGHT_SHIFT_MODEL`; do the same with `MODEL_API_LEFT_SHIFT_*` for left-shift review. The model gateway accepts any OpenAI-compatible chat completions endpoint. The detector artifact is already at `model/runtime`; confirm `AUTO_BAN_THRESHOLD` matches `model/runtime/metadata.json`. Then run `docker compose --env-file deploy/.env -f deploy/docker-compose.yml up -d --build`. The API runs `alembic upgrade head` against `DATABASE_URL` on start.
 4. Create a GitHub App with callback URL `https://<domain>/api/integrations/github/callback` and webhook URL `https://<domain>/hooks/github`. Grant repository permissions Contents read, Pull requests read/write, Issues write, Commit statuses read/write, and Metadata read; subscribe to `pull_request`, `installation`, and `installation_repositories`. Put `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_WEBHOOK_SECRET`, `GITHUB_APP_PRIVATE_KEY_PATH=/run/secrets/github-app.pem`, and `DASHBOARD_URL` in `deploy/.env`, and store the private key at `deploy/github-app.pem` with mode `600`. Never commit the key.
 5. Open `http://127.0.0.1/` (or the host port set by `HTTP_PORT`) and sign in with the Supabase user email/password. The dashboard is served by nginx, which proxies `/api/` to the API and `/hooks/github` to the connector. The API health endpoint is `/api/health`.
 
@@ -103,9 +103,9 @@ The Vercel collector pulls runtime logs server-side per configured project; ther
 
 ### Model and detector modes
 
-The app container's detector worker always runs in remote mode: it pulls project-scoped runtime logs from the API, builds 10s/60s/300s windows, calls the remote detector API, and posts alerts/enforcement requests. The trained artifact lives only in the separately deployed detector service, not in this image. Set `DETECTOR_REMOTE_URL` and `DETECTOR_REMOTE_TOKEN`; the app container runs no local LightGBM model and never auto-bans from unknown-anomaly alerts.
+The app container's detector worker runs in artifact mode: it pulls project-scoped runtime logs from the API, builds 10s/60s/300s windows, scores them with the local LightGBM + Isolation Forest artifact at `/models/runtime`, and posts alerts/enforcement requests. The artifact is kept in the repository at `model/runtime` (copied into the image and bind-mounted read-only in Compose) and contains `metadata.json`, `lightgbm.txt`, and `isolation_forest.joblib`. The worker fails closed when the artifact is missing or when `AUTO_BAN_THRESHOLD` does not match `metadata.json`. Unknown-anomaly alerts never auto-ban.
 
-`MODEL_API_MODE=ai_studio` and `AGENTS_MODE=ai_studio` require explicit AI Studio configuration: `MODEL_API_AI_STUDIO_API_KEY` and `MODEL_API_AGENTS_MODEL`; no key or model ID is guessed. The code reviewer runs the local Qwen soft-prompt in the connector. The remote detector uses `AUTO_BAN_THRESHOLD` calibrated for its artifact.
+The model gateway accepts any OpenAI-compatible chat completions endpoint. Configure each role independently with its full endpoint URL, optional API key, and explicit model name: `MODEL_API_RIGHT_SHIFT_ENDPOINT`, `MODEL_API_RIGHT_SHIFT_API_KEY`, `MODEL_API_RIGHT_SHIFT_MODEL`, plus `MODEL_API_LEFT_SHIFT_ENDPOINT`, `MODEL_API_LEFT_SHIFT_API_KEY`, and `MODEL_API_LEFT_SHIFT_MODEL`. Timeouts are configurable with `*_TIMEOUT`. No key or model ID is guessed. The connector calls the model gateway at `/v1/left-shift/review`; the model returns a vulnerability flag and confidence, and the existing deterministic `GATE_THRESHOLD` decides whether a finding blocks.
 
 For development without Docker:
 
@@ -115,13 +115,13 @@ For development without Docker:
 
 ### Deploying on AWS EC2
 
-Deploy one application container on EC2 with `deploy/docker-compose.yml`; it serves the dashboard and API on port 80 and contains no local database, lab service, or tunnel. The trained detector is hosted separately on a persistent remote service.
+Deploy one application container on EC2 with `deploy/docker-compose.yml`; it serves the dashboard and API on port 80, runs the model gateway and in-container detector artifact, and contains no local database, lab service, or tunnel.
 
 ```bash
 docker compose --env-file deploy/.env -f deploy/docker-compose.yml up -d --build
 ```
 
-See `deploy/README.md` for instance sizing, Supabase configuration, secrets, remote detector setup, TLS, upgrades, and backups.
+See `deploy/README.md` for instance sizing, Supabase configuration, secrets, detector artifact setup, TLS, upgrades, and backups.
 
 ### Event-driven review (GitHub App webhooks)
 
@@ -133,17 +133,11 @@ The connector verifies `X-Hub-Signature-256` over the raw body with `GITHUB_APP_
 
 The dashboard connects a GitHub repository through a GitHub App installation (App permissions: Contents read, Pull requests read/write, Issues write, Commit statuses read/write, Metadata read). Connector runs are triggered by signed App webhooks through `/hooks/github`; the legacy polling loop is retained only behind `--once`:
 
-- Reviews changed Python functions on each open PR and applies the frozen threshold gate; posts one comment (updated in place) and sets the `cyberguardian/gate` commit status. Set `CONNECTOR_REVIEWER=qwen` with local Qwen base + S2 adapter weights for the real reviewer.
+- Reviews changed Python functions on each open PR and applies the frozen threshold gate; posts one comment (updated in place) and sets the `cyberguardian/gate` commit status. The connector calls the model gateway for code review.
 - Requests changes on blocking security findings or `ruff` quality issues. It never approves, merges, closes, or deletes.
 - On merge, re-reads the stored review and writes a project-scoped snapshot plus journal entry through the API. A merge after a failed gate is recorded as an override.
 
-Require the `cyberguardian/gate` status under branch protection to hard-block merges. The API exchanges the App private key for short-lived installation tokens and never exposes the key to the connector or browser. The model is pure: it returns findings, and the deterministic gate decides the action. The single-container deployment uses `CONNECTOR_REVIEWER=qwen` to call the local Qwen soft-prompt reviewer.
-
-Local commands (from a checkout, after `pip install -e services/shiftleft`):
-
-- `python -m app.cli review --repo . --diff pr.diff --threshold <value> --reviewer qwen --output findings.json`
-- `python -m app.cli report --findings findings.json --pr <number> --sha <head-sha>`
-- `python -m app.cli record --project-id <project-id> --repo . --commit <sha> --from-sha <prev-sha> --author <name> --post`
+Require the `cyberguardian/gate` status under branch protection to hard-block merges. The API exchanges the App private key for short-lived installation tokens and never exposes the key to the connector or browser. The model is report-only: it returns findings, and the deterministic gate decides the action. The connector always calls the model gateway.
 
 ## Project progress
 
@@ -153,9 +147,9 @@ The `dev` skeleton adds plumbing for S4–S6b but does not claim their exit chec
 
 - Supabase Auth verification in FastAPI (Supabase only; no local fallback), dashboard sign-in/token handling, manually provisioned users, and owner-scoped project CRUD with GitHub App installation state and encrypted write-only Vercel tokens.
 - Project-scoped API resources for shift-left reviews/snapshots/journal, runtime logs, alerts, reports, agent runs, memory/knowledge base, allowlist, bans, and enforcement decisions.
-- Report-only model gateway behind `services/model_api` for the agents workflow. AI Studio mode requires an explicit API key and model ID; no stub fallbacks exist.
+- Model gateway behind `services/model_api` for left-shift code review and report-only agents. It takes a per-role endpoint, optional API key, and explicit model name; no stub fallbacks exist.
 - Project-scoped Vercel runtime log collector (`services/collector`): streams deployment runtime logs or pulls bounded history, stores normalized request logs through the API with 7-day retention, and exposes owner-scoped log reads. It only stores structured app JSON containing a trusted client IP. The same collector reconciles manual/auto bans to Vercel Firewall with ownership markers and preserves unrelated rules.
-- Project-scoped detector worker activation: pulls unexpired runtime logs from the API, builds 10s/60s/300s windows, posts deterministic project-scoped alerts, and asks the API for enforcement decisions. Remote detector mode requires `DETECTOR_REMOTE_URL`; artifact mode requires a validated local model file.
+- Project-scoped detector worker activation: pulls unexpired runtime logs from the API, builds 10s/60s/300s windows, scores with the validated in-container LightGBM + Isolation Forest artifact, posts deterministic project-scoped alerts, and asks the API for enforcement decisions. `AUTO_BAN_THRESHOLD` must match the artifact metadata.
 - S4 runtime window builders and dataset/training code; the former lab demo app and traffic generator were removed from the repository.
 - S5 feature extraction, LightGBM + Isolation Forest training with validation-only threshold calibration, detector worker, and API enforcement call.
 - S6 agents worker/graph and S6b project-scoped memory context retrieval.

@@ -67,9 +67,6 @@ class ApiClient:
             offset += len(batch)
         return alerts
 
-    def reports(self) -> list[dict[str, Any]]:
-        return self._request("GET", "/internal/reports") or []
-
     def memory_context(self, alert: dict[str, Any]) -> dict[str, Any]:
         project_id = str(alert.get("project_id") or "")
         if not project_id:

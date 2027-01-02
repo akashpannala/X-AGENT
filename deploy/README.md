@@ -3,28 +3,28 @@
 Target: a single Ubuntu EC2 instance running **one CyberGuardian application container** on Docker Compose, backed by external services:
 
 - **Supabase PostgreSQL + pgvector** for the database and **Supabase Auth** for dashboard users.
-- A **remote ML detector API** (separate persistent deployment) holding the trained detector artifact.
-- Optional **Google AI Studio (Gemini)** through the model gateway for agent report calls.
+- **Any OpenAI-compatible model endpoint** through the model gateway, configured independently for left-shift code review and right-shift report calls (API key optional for local endpoints).
+- A validated **in-container detector artifact** committed at `model/runtime` for numeric LightGBM + Isolation Forest scoring.
 
-The app container runs nginx plus the built dashboard, FastAPI API, model gateway, connector webhook server, Vercel collector, agents worker, and detector worker. It contains no local database, no local detector model, no lab service, and no tunnel.
+The app container runs nginx plus the built dashboard, FastAPI API, model gateway, connector webhook server, Vercel collector, agents worker, and detector worker. It contains no local database, no lab service, and no tunnel.
 
-## 1. Remote detector
+## 1. Detector artifact
 
-Deploy `services/detector` separately on a persistent host such as Cloud Run or a small Compute Engine VM:
+The validated runtime artifact is kept in the repository at `model/runtime`:
 
-- Build from `services/detector/Dockerfile` and mount the validated runtime artifacts at `/models/runtime` (`metadata.json`, `lightgbm.txt`, optional `isolation_forest.joblib`).
-- Set `DETECTOR_MODE=artifact`, `DETECTOR_MODEL_DIR=/models/runtime`, and a strong random `DETECTOR_SERVICE_TOKEN`.
-- Expose HTTPS and confirm `GET /health` reports `{"status":"ok","mode":"artifact"}`. `POST /v1/score` requires the `X-Service-Token` header.
-- Put the public URL and token in `deploy/.env` as `DETECTOR_REMOTE_URL` and `DETECTOR_REMOTE_TOKEN`. The app-side worker always runs in remote mode and never auto-bans from an unknown anomaly.
+- `metadata.json`, `lightgbm.txt`, and `isolation_forest.joblib`.
+- `deploy/Dockerfile` copies `model/runtime` into the image at `/models/runtime`; Compose also bind-mounts `../model` read-only at `/models`, so updating the repo folder updates the container.
+- Set `DETECTOR_MODEL_DIR=/models/runtime` and `AUTO_BAN_THRESHOLD` equal to the `threshold` recorded in `metadata.json` (`0.713976012649947` for the current artifact).
+- The container fails closed at detector startup if the artifact is missing or if `AUTO_BAN_THRESHOLD` does not match the artifact metadata. Unknown-anomaly alerts never auto-ban.
 
-On the app instance, set `AUTO_BAN_THRESHOLD` to the threshold calibrated for the deployed detector artifact.
+The container never uses a remote detector API or Hugging Face/checkpoint model. Keep training datasets outside the repository.
 
 ## 2. EC2 instance and network
 
 - Ubuntu 24.04 LTS, `t3.medium` (2 vCPU, 4 GB) or larger for Docker image builds; runtime is lighter because model inference is remote.
 - 20–30 GB gp3 disk. Attach an Elastic IP.
 - Security group inbound: `22` from your IP, plus `80` (and `443` when TLS terminates on the instance). Never expose API, connector, or detector ports.
-- Outbound `443`: Docker Hub, PyPI, GitHub API, Supabase, Vercel API, and Google AI Studio when enabled.
+- Outbound `443`: Docker Hub, PyPI, GitHub API, Supabase, Vercel API, and your configured model endpoint(s).
 
 ## 3. Install Docker
 
@@ -53,9 +53,9 @@ Fill locally and never commit or paste into logs:
 - `AUTH_MODE=supabase`. Create users manually in Supabase Auth with signup disabled; there is no admin role, and users only access projects they own.
 - Random `SERVICE_TOKEN`, `SESSION_SECRET`, and `SECRET_ENCRYPTION_KEY`. Keep `SECRET_ENCRYPTION_KEY` stable after storing Vercel tokens.
 - GitHub App credentials: `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_WEBHOOK_SECRET`, `GITHUB_APP_PRIVATE_KEY_PATH=/run/secrets/github-app.pem`, and `DASHBOARD_URL=https://<your-domain>`. In GitHub App settings use callback URL `https://<your-domain>/api/integrations/github/callback` and webhook URL `https://<your-domain>/hooks/github`. Grant Contents read, Pull requests read/write, Issues write, Commit statuses read/write, and Metadata read, and subscribe to `pull_request`, `installation`, and `installation_repositories`. Place the downloaded private key at `deploy/github-app.pem` with mode `600`; it is mounted read-only at `/run/secrets/github-app.pem` and excluded from git and images.
-- `DETECTOR_REMOTE_URL` and `DETECTOR_REMOTE_TOKEN` from step 1.
-- Required: `MODEL_API_MODE=ai_studio`, `MODEL_API_AI_STUDIO_API_KEY`, and `MODEL_API_AGENTS_MODEL`. No stub fallbacks exist; set explicit model IDs rather than guessing.
-- Connector review runs the local Qwen soft-prompt model. Place the base model at `deploy/models/base/qwen2.5-coder-1.5b-instruct` and the adapter at `deploy/models/cyberguardian-s2-export`; Compose mounts `deploy/models` read-only at `/models`. Without these artifacts the PR gate fails closed.
+- Detector configuration from step 1: `DETECTOR_MODEL_DIR=/models/runtime` and `AUTO_BAN_THRESHOLD` matching `metadata.json`.
+- Model gateway: set `MODEL_API_RIGHT_SHIFT_ENDPOINT` (full chat completions URL), optional `MODEL_API_RIGHT_SHIFT_API_KEY`, and `MODEL_API_RIGHT_SHIFT_MODEL`; set `MODEL_API_LEFT_SHIFT_ENDPOINT`, optional `MODEL_API_LEFT_SHIFT_API_KEY`, and `MODEL_API_LEFT_SHIFT_MODEL` for left-shift review. Optional `*_TIMEOUT` values control request timeouts. The same configuration works with OpenAI, Gemini-compatible, OpenRouter, Ollama, vLLM, Qwen, and any other OpenAI-compatible endpoint. No key or model name is guessed.
+- The connector always calls the configured left-shift model through the model gateway.
 - `COLLECTOR_MAX_IP_BLOCKS` — Vercel Firewall IP block capacity (10 Hobby, 40 Pro by default).
 
 Use `--env-file deploy/.env` on every Compose command so derived service tokens and build arguments are populated.
@@ -92,4 +92,4 @@ Use HTTPS before installing the GitHub App:
 - Backup: use Supabase backups or `pg_dump` against `DATABASE_URL` from a host that can reach Supabase.
 - Keep `deploy/.env` out of git and out of images; `.dockerignore` excludes it.
 - Run one connector worker (one app container) per deployment.
-- Default model modes require real backend configuration (AI Studio, remote detector, Qwen soft-prompt); no stub fallbacks exist. Confirm real model/detector backends before presenting runtime results.
+- Model backends require real configuration (per-role OpenAI-compatible endpoints for review and reports, local detector artifact for numeric scoring); no stub fallbacks exist. Confirm real model/detector backends before presenting runtime results.

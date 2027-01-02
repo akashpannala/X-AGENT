@@ -1,9 +1,8 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends
 
 from ..auth import require_user
-from ..config import Settings, get_settings
 
 router = APIRouter(tags=["auth"])
 

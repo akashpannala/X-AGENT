@@ -27,6 +27,7 @@ RUN apt-get update \
         git \
         ca-certificates \
         curl \
+        libgomp1 \
     && rm -rf /var/lib/apt/lists/* \
     && rm -f /etc/nginx/sites-enabled/default
 
@@ -39,6 +40,7 @@ COPY services/shiftleft ./shiftleft
 COPY services/collector ./collector
 COPY services/agents ./agents
 COPY services/detector ./detector
+COPY model/runtime /models/runtime
 
 RUN python -m venv /opt/cyberguardian/venvs/api \
     && /opt/cyberguardian/venvs/api/bin/pip install --upgrade pip \
@@ -48,12 +50,12 @@ RUN python -m venv /opt/cyberguardian/venvs/model-api \
     && /opt/cyberguardian/venvs/model-api/bin/pip install ./model-api
 RUN python -m venv /opt/cyberguardian/venvs/connector \
     && /opt/cyberguardian/venvs/connector/bin/pip install --upgrade pip \
-    && /opt/cyberguardian/venvs/connector/bin/pip install \
-        --extra-index-url https://download.pytorch.org/whl/cpu \
-        "torch==2.16.0+cpu" \
-    && /opt/cyberguardian/venvs/connector/bin/pip install "./shiftleft[model]" \
+    && /opt/cyberguardian/venvs/connector/bin/pip install ./shiftleft \
     && /opt/cyberguardian/venvs/connector/bin/pip install ./connector \
     && /opt/cyberguardian/venvs/connector/bin/pip install "ruff==0.8.4"
+RUN python -m venv /opt/cyberguardian/venvs/detector \
+    && /opt/cyberguardian/venvs/detector/bin/pip install --upgrade pip \
+    && /opt/cyberguardian/venvs/detector/bin/pip install ./detector
 RUN python -m venv /opt/cyberguardian/venvs/collector \
     && /opt/cyberguardian/venvs/collector/bin/pip install --upgrade pip \
     && /opt/cyberguardian/venvs/collector/bin/pip install ./collector

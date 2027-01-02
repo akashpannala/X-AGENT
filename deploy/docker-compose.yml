@@ -16,8 +16,8 @@ services:
       CG_API_URL: http://127.0.0.1:8000
       CG_SERVICE_TOKEN: ${SERVICE_TOKEN}
       CG_GITHUB_APP_WEBHOOK_SECRET: ${GITHUB_APP_WEBHOOK_SECRET}
-      CG_REVIEWER: ${CONNECTOR_REVIEWER:-qwen}
       CG_MODEL_API_URL: http://127.0.0.1:8100
+      CG_MODEL_API_TIMEOUT: ${CONNECTOR_MODEL_API_TIMEOUT:-90}
       CG_THRESHOLD: ${GATE_THRESHOLD:-0.6382153459988354}
       CG_STATUS_CONTEXT: cyberguardian/gate
       CG_HTTP_HOST: 127.0.0.1
@@ -29,14 +29,14 @@ services:
       AGENTS_API_URL: http://127.0.0.1:8000
       AGENTS_SERVICE_TOKEN: ${SERVICE_TOKEN}
       AGENTS_MODEL_API_URL: http://127.0.0.1:8100
-      DETECTOR_MODE: remote
+      DETECTOR_MODEL_DIR: /models/runtime
       DETECTOR_API_URL: http://127.0.0.1:8000
     ports:
       - "${HTTP_PORT:-80}:80"
     volumes:
       - connector_repos:/var/lib/cyberguardian/repos
       - ./github-app.pem:/run/secrets/github-app.pem:ro
-      - ./models:/models:ro
+      - ../model:/models:ro
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1/api/health >/dev/null || exit 1"]

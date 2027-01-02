@@ -2,12 +2,10 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
-from test_api import (  # noqa: F401 - pytest fixtures imported for collection
+from test_api import (
     SERVICE_HEADERS,
     USER_HEADERS,
     FakeSession,
-    client,
-    fake_session,
 )
 
 

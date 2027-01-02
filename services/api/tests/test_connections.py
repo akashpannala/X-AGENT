@@ -4,12 +4,10 @@ from app.config import get_settings
 from app.crypto import decrypt_token, encrypt_token, token_hint
 from app.github_app import GitHubAppError
 from app.routes.connections import normalize_repo, verify_github
-from test_api import (  # noqa: F401 - pytest fixtures imported for collection
+from test_api import (
     SERVICE_HEADERS,
     USER_HEADERS,
     FakeSession,
-    client,
-    fake_session,
 )
 
 

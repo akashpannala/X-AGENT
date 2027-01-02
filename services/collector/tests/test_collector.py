@@ -9,7 +9,7 @@ from cryptography.fernet import Fernet
 
 from collector.normalize import normalize_vercel_record
 from collector.settings import Settings
-from collector.vercel import VercelClient, _extract_events
+from collector.vercel import _extract_events
 from collector.worker import Collector
 
 

@@ -1,135 +1,97 @@
-"""Reviewer backends for the shift-left check.
+"""Model gateway client for shift-left review.
 
-The real backend loads the frozen base model plus the S2 soft-prompt adapter and
-scores a boolean vulnerability candidate. Reviewers only produce findings; they
-never act on code.
+The model gateway returns a vulnerability candidate. Reviewers only produce
+findings; they never act on code.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
+import json
+import math
+import urllib.error
+import urllib.request
 from typing import Protocol
 
 from .extractor import FunctionUnit
 from .gate import Finding
-
-SYSTEM_PROMPT = (
-    "You are CyberGuardian, a Python application security reviewer. Analyze "
-    "the supplied Python code. Return only a JSON object with keys "
-    '"security_vulnerability" (boolean), "category" (string or null), '
-    '"cwe" (string or null), and "evidence" (short explanation grounded in '
-    "the supplied code). Do not invent vulnerabilities or claim certainty "
-    "when the code does not support it."
-)
-
 
 class Reviewer(Protocol):
     def review(self, unit: FunctionUnit) -> Finding | None:
         ...
 
 
-class QwenSoftPromptReviewer:
-    """Base model + PEFT soft-prompt adapter, frozen, CPU capable."""
+class ModelAPIReviewer:
+    """Reviewer client for the CyberGuardian model gateway."""
 
     def __init__(
         self,
-        base_dir: str | Path,
-        adapter_dir: str | Path,
-        max_length: int = 1024,
-        num_threads: int = 4,
+        base_url: str,
+        service_token: str = "",
+        timeout: float = 90.0,
     ) -> None:
-        self.base_dir = str(base_dir)
-        self.adapter_dir = str(adapter_dir)
-        self.max_length = max_length
-        self.num_threads = num_threads
-        self._model = None
-        self._tokenizer = None
-
-    def _load(self) -> None:
-        if self._model is not None:
-            return
-        import torch
-        from peft import PeftModel
-        from transformers import AutoModelForCausalLM, AutoTokenizer
-
-        for path in (self.base_dir, self.adapter_dir):
-            if not Path(path).exists():
-                raise FileNotFoundError(f"Model path not found: {path}")
-
-        torch.set_num_threads(self.num_threads)
-        self._tokenizer = AutoTokenizer.from_pretrained(
-            self.base_dir, local_files_only=True, use_fast=True
-        )
-        base = AutoModelForCausalLM.from_pretrained(
-            self.base_dir,
-            dtype=torch.bfloat16,
-            low_cpu_mem_usage=True,
-            local_files_only=True,
-        )
-        model = PeftModel.from_pretrained(
-            base, self.adapter_dir, is_trainable=False, local_files_only=True
-        )
-        model.eval()
-        model.config.use_cache = False
-        self._model = model
-        self._torch = torch
-
-    def _prompt_ids(self, unit: FunctionUnit) -> list[int]:
-        assert self._tokenizer is not None
-        messages = [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {
-                "role": "user",
-                "content": (
-                    "Classify this Python code for security vulnerabilities.\n\n"
-                    f"```python\n{unit.source}\n```"
-                ),
-            },
-        ]
-        text = self._tokenizer.apply_chat_template(
-            messages, tokenize=False, add_generation_prompt=True
-        )
-        text += '{"security_vulnerability":'
-        return self._tokenizer(text, add_special_tokens=False)["input_ids"]
-
-    def _score(self, prefix_ids: list[int], value: str) -> float:
-        tokenizer = self._tokenizer
-        assert tokenizer is not None
-        suffix_ids = tokenizer(" " + value, add_special_tokens=False)["input_ids"]
-        allowed = self.max_length - len(suffix_ids)
-        if allowed <= 0:
-            raise ValueError("max_length is too small for the candidate suffix")
-        prefix_ids = prefix_ids[-allowed:]
-        input_ids = self._torch.tensor(
-            [prefix_ids + suffix_ids], dtype=self._torch.long
-        )
-        attention_mask = self._torch.ones_like(input_ids)
-        with self._torch.inference_mode():
-            logits = self._model(input_ids=input_ids, attention_mask=attention_mask).logits
-        position = len(prefix_ids) - 1
-        log_probs = self._torch.log_softmax(logits[0, position, :].float(), dim=-1)
-        targets = self._torch.tensor(suffix_ids, dtype=self._torch.long)
-        return float(log_probs.gather(-1, targets).sum().item())
+        if not base_url.strip():
+            raise ValueError("model API URL is required")
+        if not service_token:
+            raise ValueError("service token is required")
+        self.base_url = base_url.rstrip("/")
+        self.service_token = service_token
+        self.timeout = timeout
 
     def review(self, unit: FunctionUnit) -> Finding | None:
-        self._load()
-        prefix_ids = self._prompt_ids(unit)
-        true_logprob = self._score(prefix_ids, "true")
-        false_logprob = self._score(prefix_ids, "false")
-        probabilities = self._torch.softmax(
-            self._torch.tensor([false_logprob, true_logprob], dtype=self._torch.float64),
-            dim=0,
+        payload = {
+            "file": unit.path,
+            "function": unit.qualname,
+            "line": unit.lineno,
+            "code": unit.source,
+        }
+        request = urllib.request.Request(
+            f"{self.base_url}/v1/left-shift/review",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "X-Service-Token": self.service_token,
+            },
+            method="POST",
         )
-        confidence = float(probabilities[1].item())
-        return Finding(
-            file=unit.path,
-            line=unit.lineno,
-            function=unit.qualname,
-            cwe=None,
-            confidence=confidence,
-            explanation=(
-                "Soft-prompt model assigned vulnerability probability "
-                f"{confidence:.4f} to this function."
-            ),
-            fix=None,
-        )
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                result = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(
+                f"model API review failed ({exc.code}): {detail}"
+            ) from exc
+        except urllib.error.URLError as exc:
+            raise RuntimeError(f"model API review failed: {exc.reason}") from exc
+        except json.JSONDecodeError as exc:
+            raise RuntimeError("model API review returned non-JSON") from exc
+        if not isinstance(result, dict) or "finding" not in result:
+            raise RuntimeError("model API review returned malformed response")
+        finding = result["finding"]
+        if finding is None:
+            return None
+        if not isinstance(finding, dict):
+            raise RuntimeError("model API review returned malformed finding")
+        try:
+            confidence = finding["confidence"]
+            if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
+                raise TypeError("confidence must be numeric")
+            confidence_value = float(confidence)
+            if not math.isfinite(confidence_value) or not 0.0 <= confidence_value <= 1.0:
+                raise ValueError("confidence must be in [0, 1]")
+            line = finding["line"]
+            if isinstance(line, bool) or not isinstance(line, int):
+                raise TypeError("line must be an integer")
+            cwe = finding.get("cwe")
+            fix = finding.get("fix")
+            return Finding(
+                file=str(finding["file"]),
+                line=line,
+                function=str(finding["function"]),
+                cwe=str(cwe) if cwe is not None else None,
+                confidence=confidence_value,
+                explanation=str(finding["explanation"]),
+                fix=str(fix) if fix is not None else None,
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            raise RuntimeError("model API review returned malformed finding") from exc

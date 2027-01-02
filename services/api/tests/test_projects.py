@@ -7,11 +7,9 @@ from fastapi.testclient import TestClient
 from app.config import get_settings
 from app.crypto import decrypt_token
 from app.github_app import decode_github_state
-from test_api import (  # noqa: F401 - pytest fixtures imported for collection
+from test_api import (
     FakeSession,
     USER_HEADERS,
-    client,
-    fake_session,
 )
 
 NOW = datetime(2026, 12, 2, 10, 0, tzinfo=timezone.utc)

@@ -1,40 +1,15 @@
-"""GitHub transport for the shift-left push loop.
-
-The runner never stores findings outside GitHub. The human-readable PR comment
-also carries the machine-readable gate result inside a hidden, base64-encoded
-HTML marker so the merge-time writer can carry open findings into the snapshot.
-"""
+"""GitHub transport for the shift-left connector."""
 
 from __future__ import annotations
 
-import base64
 import json
 import os
-import re
 import urllib.error
 import urllib.request
 from typing import Any
 
 DEFAULT_CONTEXT = "cyberguardian/gate"
 COMMENT_MARKER = "<!-- cyberguardian-review -->"
-_FINDINGS_RE = re.compile(r"<!-- cyberguardian-findings:([A-Za-z0-9+/=]+) -->")
-
-
-def encode_findings(gate: dict[str, Any]) -> str:
-    raw = json.dumps(gate, separators=(",", ":"), sort_keys=True).encode("utf-8")
-    return base64.b64encode(raw).decode("ascii")
-
-
-def extract_findings(text: str | None) -> dict[str, Any] | None:
-    if not text:
-        return None
-    match = _FINDINGS_RE.search(text)
-    if match is None:
-        return None
-    try:
-        return json.loads(base64.b64decode(match.group(1)).decode("utf-8"))
-    except (ValueError, json.JSONDecodeError):
-        return None
 
 
 def render_review_comment(
@@ -48,9 +23,8 @@ def render_review_comment(
     advisory = gate.get("advisory") or []
     quality = quality or []
     blocking_due_to_quality = bool(failed or quality)
-    payload = {**gate, "quality": quality} if quality else gate
 
-    lines = [COMMENT_MARKER, f"<!-- cyberguardian-findings:{encode_findings(payload)} -->"]
+    lines = [COMMENT_MARKER]
     lines += [
         "## CyberGuardian shift-left review",
         "",
@@ -139,13 +113,6 @@ class GitHubClient:
             "GET", f"/repos/{self.repo}/issues/{pr_number}/comments?per_page=100"
         )
 
-    def find_review_comment(self, pr_number: int) -> str | None:
-        for comment in self.list_pr_comments(pr_number):
-            body = comment.get("body") or ""
-            if COMMENT_MARKER in body:
-                return body
-        return None
-
     def upsert_comment(self, pr_number: int, body: str) -> str:
         for comment in self.list_pr_comments(pr_number):
             if COMMENT_MARKER in (comment.get("body") or ""):
@@ -178,13 +145,6 @@ class GitHubClient:
         if target_url:
             payload["target_url"] = target_url
         self._request("POST", f"/repos/{self.repo}/statuses/{sha}", payload)
-
-    def find_pull_for_commit(self, sha: str) -> dict[str, Any] | None:
-        pulls = self._request("GET", f"/repos/{self.repo}/commits/{sha}/pulls")
-        if not pulls:
-            return None
-        merged = [pull for pull in pulls if pull.get("merged_at")] or pulls
-        return merged[0]
 
     def list_pulls(
         self,
@@ -245,15 +205,3 @@ def pull_files_diff(files: list[dict[str, Any]]) -> str:
             f"{patch}"
         )
     return "\n".join(chunks) + ("\n" if chunks else "")
-
-
-def merge_outcome(findings: dict[str, Any] | None) -> tuple[str, bool]:
-    """Return (check_result, override) for a merged commit.
-
-    A merged change whose review gate failed is recorded as an override.
-    """
-
-    if not findings:
-        return "unknown", False
-    failed = bool(findings.get("failed", False))
-    return ("failure" if failed else "success"), failed

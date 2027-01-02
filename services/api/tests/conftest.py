@@ -1,6 +1,5 @@
 import os
 
-import jwt
 import pytest
 from fastapi.testclient import TestClient
 
@@ -19,7 +18,7 @@ os.environ["GITHUB_APP_SLUG"] = "cyberguardian-test"
 os.environ["DASHBOARD_URL"] = "https://dashboard.example"
 
 import app.auth as auth_module
-from app.auth import decode_supabase_token, require_user
+from app.auth import decode_supabase_token
 from app.db import get_session
 from app.main import app
 

@@ -3,15 +3,9 @@ from hashlib import sha256
 import pytest
 from fastapi.testclient import TestClient
 
-from app.db import get_session
-from app.main import app
-from tests.conftest import (  # noqa: F401 - pytest fixtures imported for collection
-    FakeMappings,
-    FakeResult,
+from tests.conftest import (
     FakeSession,
     USER_HEADERS,
-    client,
-    fake_session,
 )
 
 SERVICE_HEADERS = {"X-Service-Token": "test-service-token"}
